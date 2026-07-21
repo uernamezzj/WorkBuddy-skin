@@ -6,7 +6,7 @@ echo   WorkBuddy Skin One-Click Installer
 echo ==================================================
 echo.
 
-node scripts/apply_patch.js
+node scripts/apply_patch.js %*
 
 echo.
 if %ERRORLEVEL% EQU 0 (
