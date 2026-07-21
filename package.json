@@ -1,0 +1,21 @@
+{
+  "name": "workbuddy-skin",
+  "version": "2.0.0",
+  "description": "WorkBuddy Custom Skin System with Hot Reload",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "install-deps": "npm install"
+  },
+  "dependencies": {
+    "asar": "^3.2.0",
+    "ws": "^8.21.1"
+  },
+  "keywords": [
+    "workbuddy",
+    "skin",
+    "theme",
+    "hot-reload"
+  ],
+  "license": "MIT"
+}

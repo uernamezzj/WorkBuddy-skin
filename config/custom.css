@@ -1,0 +1,394 @@
+/* ============================================================
+   WorkBuddy Custom Skin v1.0
+   毛玻璃 + 自定义背景 + 配色方案 + 字体/圆角/间距微调
+   ============================================================ */
+
+/* ═══════════════════════════════════════════════════════════
+   0. CSS 自定义属性 — 对外暴露的接口
+   localStorage key → CSS variable 映射由 custom.js 负责
+   ═══════════════════════════════════════════════════════════ */
+:root {
+  /* 皮肤主开关 */
+  --wb-skin-glass-enabled: 1;
+  --wb-skin-glass-opacity: 0.78;
+  --wb-skin-glass-blur: 16px;
+  --wb-skin-glass-saturation: 1.2;
+  --wb-skin-glass-brightness: 1.05;
+
+  /* 背景壁纸 */
+  --wb-skin-bg-image: none;
+  --wb-skin-bg-opacity: 0.15;
+  --wb-skin-bg-blend: overlay;
+
+  /* 配色方案（会被配色覆盖） */
+  --wb-skin-accent: #4f8cff;
+  --wb-skin-accent-soft: rgba(79, 140, 255, 0.12);
+  --wb-skin-surface: rgba(255, 255, 255, 0.82);
+  --wb-skin-surface-hover: rgba(255, 255, 255, 0.92);
+  --wb-skin-text-primary: #1a1a2e;
+  --wb-skin-text-secondary: rgba(26, 26, 46, 0.65);
+  --wb-skin-border: rgba(0, 0, 0, 0.08);
+  --wb-skin-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+
+  /* 字体 */
+  --wb-skin-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --wb-skin-font-size: 13px;
+  --wb-skin-font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'SF Mono', monospace;
+
+  /* 圆角 */
+  --wb-skin-radius-sm: 6px;
+  --wb-skin-radius-md: 10px;
+  --wb-skin-radius-lg: 16px;
+  --wb-skin-radius-xl: 20px;
+
+  /* 间距 */
+  --wb-skin-spacing-density: 1.0; /* 0.85=紧凑 1.0=标准 1.15=宽松 */
+
+  /* 过渡速度 */
+  --wb-skin-transition: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   1. 配色方案预设
+   ═══════════════════════════════════════════════════════════ */
+
+/* 方案 1: 赛博朋克 Cyberpunk */
+body.wb-skin-cyberpunk {
+  --wb-skin-accent: #00f0ff;
+  --wb-skin-accent-soft: rgba(0, 240, 255, 0.15);
+  --wb-skin-surface: rgba(10, 10, 30, 0.85);
+  --wb-skin-surface-hover: rgba(20, 20, 50, 0.92);
+  --wb-skin-text-primary: #e0e0ff;
+  --wb-skin-text-secondary: rgba(180, 180, 220, 0.7);
+  --wb-skin-border: rgba(0, 240, 255, 0.15);
+  --wb-skin-shadow: 0 0 20px rgba(0, 240, 255, 0.1), 0 0 60px rgba(180, 0, 255, 0.05);
+}
+
+/* 方案 2: 暖色 Warm */
+body.wb-skin-warm {
+  --wb-skin-accent: #e8784a;
+  --wb-skin-accent-soft: rgba(232, 120, 74, 0.12);
+  --wb-skin-surface: rgba(255, 250, 245, 0.82);
+  --wb-skin-surface-hover: rgba(255, 245, 235, 0.92);
+  --wb-skin-text-primary: #3d2b1f;
+  --wb-skin-text-secondary: rgba(61, 43, 31, 0.6);
+  --wb-skin-border: rgba(232, 120, 74, 0.12);
+  --wb-skin-shadow: 0 2px 12px rgba(232, 120, 74, 0.08);
+}
+
+/* 方案 3: macOS 风格 */
+body.wb-skin-macos {
+  --wb-skin-accent: #0077ed;
+  --wb-skin-accent-soft: rgba(0, 119, 237, 0.1);
+  --wb-skin-surface: rgba(245, 245, 247, 0.8);
+  --wb-skin-surface-hover: rgba(255, 255, 255, 0.9);
+  --wb-skin-text-primary: #1d1d1f;
+  --wb-skin-text-secondary: rgba(29, 29, 31, 0.55);
+  --wb-skin-border: rgba(0, 0, 0, 0.06);
+  --wb-skin-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.06);
+  --wb-skin-radius-sm: 7px;
+  --wb-skin-radius-md: 10px;
+  --wb-skin-radius-lg: 14px;
+  --wb-skin-radius-xl: 20px;
+  --wb-skin-font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   2. 毛玻璃效果
+   ═══════════════════════════════════════════════════════════ */
+
+body.wb-skin-glass-enabled {
+  /* 主背景毛玻璃 */
+  #root {
+    background: none !important;
+  }
+
+  body {
+    background-color: transparent !important;
+  }
+
+  /* 全局毛玻璃面板 */
+  [data-view-id="sidebar"],
+  [data-view-id]:not([data-view-id="sidebar"]) {
+    background: var(--wb-skin-surface) !important;
+    backdrop-filter: blur(calc(var(--wb-skin-glass-blur) * var(--wb-skin-glass-blur-mult, 1)))
+                    saturate(var(--wb-skin-glass-saturation))
+                    brightness(var(--wb-skin-glass-brightness));
+    -webkit-backdrop-filter: blur(calc(var(--wb-skin-glass-blur) * var(--wb-skin-glass-blur-mult, 1)))
+                             saturate(var(--wb-skin-glass-saturation))
+                             brightness(var(--wb-skin-glass-brightness));
+  }
+
+  /* 输入框毛玻璃 */
+  textarea, input:not([type="file"]), .cb-chat-input, [class*="input-area"],
+  [class*="chat-input"], [class*="message-input"] {
+    background: rgba(255, 255, 255, calc(var(--wb-skin-glass-opacity) * 0.7)) !important;
+    backdrop-filter: blur(calc(var(--wb-skin-glass-blur) * 0.5));
+    -webkit-backdrop-filter: blur(calc(var(--wb-skin-glass-blur) * 0.5));
+    border-radius: var(--wb-skin-radius-md) !important;
+  }
+
+  /* 下拉菜单毛玻璃 */
+  .wb-dropdown, .wb-popover, [class*="dropdown-menu"], [class*="popover"],
+  [class*="context-menu"], [role="menu"] {
+    background: var(--wb-skin-surface) !important;
+    backdrop-filter: blur(calc(var(--wb-skin-glass-blur) * 1.5))
+                    saturate(calc(var(--wb-skin-glass-saturation) * 1.3));
+    -webkit-backdrop-filter: blur(calc(var(--wb-skin-glass-blur) * 1.5))
+                             saturate(calc(var(--wb-skin-glass-saturation) * 1.3));
+    border: 1px solid var(--wb-skin-border) !important;
+    border-radius: var(--wb-skin-radius-lg) !important;
+    box-shadow: var(--wb-skin-shadow) !important;
+  }
+
+  /* 卡片毛玻璃 */
+  [class*="card"], [class*="Card"], [class*="panel"],
+  .wb-scroll-load-more {
+    background: var(--wb-skin-surface) !important;
+    backdrop-filter: blur(calc(var(--wb-skin-glass-blur) * 0.8));
+    -webkit-backdrop-filter: blur(calc(var(--wb-skin-glass-blur) * 0.8));
+    border: 1px solid var(--wb-skin-border) !important;
+    border-radius: var(--wb-skin-radius-md) !important;
+    transition: background var(--wb-skin-transition),
+                box-shadow var(--wb-skin-transition);
+  }
+
+  [class*="card"]:hover, [class*="Card"]:hover {
+    background: var(--wb-skin-surface-hover) !important;
+    box-shadow: var(--wb-skin-shadow) !important;
+  }
+
+  /* 模态框毛玻璃 */
+  [class*="modal"], [class*="Modal"], [class*="dialog"], [class*="Dialog"],
+  [class*="overlay"] {
+    backdrop-filter: blur(calc(var(--wb-skin-glass-blur) * 0.3));
+    -webkit-backdrop-filter: blur(calc(var(--wb-skin-glass-blur) * 0.3));
+  }
+
+  /* 详情面板 — 更强毛玻璃 */
+  [data-view-id="detail-panel"] {
+    --wb-skin-glass-blur-mult: 1.5;
+  }
+
+  /* 自动化面板 / 设置区域 */
+  .atm-modal-body, [class*="automation"], [class*="settings"] {
+    background: var(--wb-skin-surface) !important;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   3. 自定义背景壁纸
+   ═══════════════════════════════════════════════════════════ */
+
+body.wb-skin-has-bg #root::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-image: var(--wb-skin-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: var(--wb-skin-bg-opacity);
+  filter: blur(0px);
+  transition: opacity var(--wb-skin-transition);
+}
+
+/* 壁纸 + 毛玻璃：对背景也模糊（制造景深效果） */
+body.wb-skin-has-bg.wb-skin-glass-enabled #root::before {
+  filter: blur(8px) saturate(1.5);
+  opacity: calc(var(--wb-skin-bg-opacity) * 0.7);
+  transform: scale(1.05); /* 补偿模糊裁边 */
+}
+
+/* ═══════════════════════════════════════════════════════════
+   4. 字体系统
+   ═══════════════════════════════════════════════════════════ */
+
+body.wb-skin-font-custom {
+  font-family: var(--wb-skin-font-family) !important;
+  font-size: var(--wb-skin-font-size) !important;
+}
+
+body.wb-skin-font-custom * {
+  font-family: var(--wb-skin-font-family) !important;
+}
+
+body.wb-skin-font-custom code,
+body.wb-skin-font-custom pre,
+body.wb-skin-font-custom [class*="mono"],
+body.wb-skin-font-custom [class*="code"] {
+  font-family: var(--wb-skin-font-mono) !important;
+}
+
+body.wb-skin-font-custom .cb-chat-input,
+body.wb-skin-font-custom [class*="message"],
+body.wb-skin-font-custom [class*="chat"] {
+  font-size: var(--wb-skin-font-size) !important;
+  line-height: calc(var(--wb-skin-font-size) * 1.6 + 0px) !important;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   5. 圆角系统
+   ═══════════════════════════════════════════════════════════ */
+
+body.wb-skin-radius-custom [class*="button"],
+body.wb-skin-radius-custom [class*="Button"],
+body.wb-skin-radius-custom [class*="btn"],
+body.wb-skin-radius-custom button:not([class*="icon-only"]) {
+  border-radius: var(--wb-skin-radius-sm) !important;
+}
+
+body.wb-skin-radius-custom [class*="card"],
+body.wb-skin-radius-custom [class*="Card"],
+body.wb-skin-radius-custom [class*="panel"],
+body.wb-skin-radius-custom [data-view-id] {
+  border-radius: var(--wb-skin-radius-md) !important;
+}
+
+body.wb-skin-radius-custom [class*="modal"],
+body.wb-skin-radius-custom [class*="Modal"],
+body.wb-skin-radius-custom [class*="dialog"],
+body.wb-skin-radius-custom [class*="Dialog"],
+body.wb-skin-radius-custom .wb-popover,
+body.wb-skin-radius-custom .wb-dropdown,
+body.wb-skin-radius-custom [role="menu"],
+body.wb-skin-radius-custom [role="dialog"] {
+  border-radius: var(--wb-skin-radius-lg) !important;
+}
+
+body.wb-skin-radius-custom [class*="avatar"],
+body.wb-skin-radius-custom [class*="Avatar"],
+body.wb-skin-radius-custom .wb-avatar {
+  border-radius: var(--wb-skin-radius-sm) !important;
+}
+
+body.wb-skin-radius-custom textarea,
+body.wb-skin-radius-custom input:not([type="checkbox"]):not([type="radio"]),
+body.wb-skin-radius-custom [class*="input"]:not([class*="checkbox"]):not([class*="radio"]) {
+  border-radius: var(--wb-skin-radius-md) !important;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   6. 间距系统
+   ═══════════════════════════════════════════════════════════ */
+
+body.wb-skin-density-compact {
+  --cb-spacing-xs: 2px;
+  --cb-spacing-sm: 4px;
+  --cb-spacing-md: 8px;
+  --cb-spacing-lg: 12px;
+  --cb-spacing-xl: 16px;
+  --cb-spacing-xxl: 20px;
+}
+
+body.wb-skin-density-spacious {
+  --cb-spacing-xs: 6px;
+  --cb-spacing-sm: 12px;
+  --cb-spacing-md: 18px;
+  --cb-spacing-lg: 24px;
+  --cb-spacing-xl: 30px;
+  --cb-spacing-xxl: 36px;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   7. 暗色主题适配 — 根据当前 VSCode 主题自动切换
+   ═══════════════════════════════════════════════════════════ */
+
+/* 暗色模式下覆写毛玻璃表面色 */
+body[data-vscode-theme-name="IDE Night"] .wb-skin-glass-enabled,
+body.vscode-dark .wb-skin-glass-enabled,
+:root.dark .wb-skin-glass-enabled,
+[data-theme="dark"] .wb-skin-glass-enabled {
+  --wb-skin-surface: rgba(30, 30, 40, 0.8);
+  --wb-skin-surface-hover: rgba(40, 40, 55, 0.9);
+  --wb-skin-text-primary: #e8e8f0;
+  --wb-skin-text-secondary: rgba(200, 200, 220, 0.6);
+  --wb-skin-border: rgba(255, 255, 255, 0.08);
+}
+
+/* 暗色模式下输入框毛玻璃 */
+body[data-vscode-theme-name="IDE Night"] .wb-skin-glass-enabled textarea,
+body[data-vscode-theme-name="IDE Night"] .wb-skin-glass-enabled input:not([type="file"]),
+body.vscode-dark .wb-skin-glass-enabled textarea,
+body.vscode-dark .wb-skin-glass-enabled input:not([type="file"]),
+:root.dark .wb-skin-glass-enabled textarea,
+:root.dark .wb-skin-glass-enabled input:not([type="file"]) {
+  background: rgba(30, 30, 45, 0.7) !important;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   8. 微交互润色
+   ═══════════════════════════════════════════════════════════ */
+
+/* 按钮 hover 动效 */
+.wb-skin-animated button:not([disabled]):hover,
+.wb-skin-animated [class*="button"]:not([disabled]):hover,
+.wb-skin-animated [class*="Button"]:not([disabled]):hover {
+  transform: translateY(-1px);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wb-skin-animated button:not([disabled]):active,
+.wb-skin-animated [class*="button"]:not([disabled]):active,
+.wb-skin-animated [class*="Button"]:not([disabled]):active {
+  transform: translateY(0);
+}
+
+/* 聚焦环颜色 */
+.wb-skin-focused *:focus-visible {
+  outline-color: var(--wb-skin-accent) !important;
+  outline-offset: 2px;
+}
+
+/* 滚动条美化 - 使用强调色 */
+.wb-skin-glass-enabled ::-webkit-scrollbar-thumb {
+  background-color: var(--wb-skin-accent-soft) !important;
+  border-radius: var(--wb-skin-radius-sm) !important;
+}
+
+.wb-skin-glass-enabled ::-webkit-scrollbar-thumb:hover {
+  background-color: var(--wb-skin-accent) !important;
+}
+
+/* 选中文本颜色 */
+.wb-skin-themed ::selection {
+  background: var(--wb-skin-accent-soft);
+  color: var(--wb-skin-text-primary);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   9. 侧边栏 / 主面板底色优化
+   ═══════════════════════════════════════════════════════════ */
+
+/* 首页背景 */
+.wb-skin-glass-enabled .teams-container [data-view-id="sidebar"] {
+  background: var(--wb-skin-surface) !important;
+}
+
+.wb-skin-glass-enabled .teams-container [data-view-id]:not([data-view-id="sidebar"]) {
+  background: var(--wb-skin-surface) !important;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   10. 底部渐变移除（去掉默认的黑色渐变遮罩）
+   ═══════════════════════════════════════════════════════════ */
+
+.wb-skin-clean [class*="gradient"],
+.wb-skin-clean [class*="fade-bottom"],
+.wb-skin-clean [class*="FadeBottom"] {
+  background: none !important;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+}
+
+/* ═══════════════════════════════════════════════════════════
+   11. 全局过渡动画
+   ═══════════════════════════════════════════════════════════ */
+
+.wb-skin-animated * {
+  transition: background-color var(--wb-skin-transition),
+              color var(--wb-skin-transition),
+              border-color var(--wb-skin-transition),
+              box-shadow var(--wb-skin-transition);
+}
