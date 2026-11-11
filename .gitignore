@@ -31,3 +31,5 @@ scripts/start_workbuddy.js
 Thumbs.db
 .vscode/
 .idea/
+
+workbuddy_location.cfg

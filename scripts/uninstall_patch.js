@@ -2,6 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 
+const CFG_FILE = path.join(__dirname, '..', 'workbuddy_location.cfg');
+
 function normalizeAsarPath(inputPath) {
   if (!inputPath) return null;
   let p = inputPath.trim().replace(/^["']|["']$/g, '');
@@ -21,6 +23,32 @@ function normalizeAsarPath(inputPath) {
       if (fs.existsSync(asarSub)) return asarSub;
     }
   }
+  return null;
+}
+
+function findFromConfig() {
+  if (fs.existsSync(CFG_FILE)) {
+    try {
+      const saved = fs.readFileSync(CFG_FILE, 'utf8').trim();
+      const check = normalizeAsarPath(saved);
+      if (check) return check;
+    } catch (e) {}
+  }
+  return null;
+}
+
+function findFromRegistry() {
+  try {
+    const psCmd = `powershell -Command "(Get-ItemProperty -Path 'HKCU:\\Software\\Classes\\workbuddy\\shell\\open\\command' -ErrorAction SilentlyContinue).'(default)'"`;
+    const out = execSync(psCmd, { encoding: 'utf8' }).trim();
+    if (out) {
+      const m = out.match(/"([^"]+WorkBuddy\.exe)"/i) || out.match(/([^\s"]+WorkBuddy\.exe)/i);
+      if (m && m[1]) {
+        const check = normalizeAsarPath(m[1]);
+        if (check) return check;
+      }
+    }
+  } catch (e) {}
   return null;
 }
 
@@ -113,6 +141,8 @@ function main() {
   if (process.argv[2]) {
     targetAsar = normalizeAsarPath(process.argv[2]);
   }
+  if (!targetAsar) targetAsar = findFromConfig();
+  if (!targetAsar) targetAsar = findFromRegistry();
   if (!targetAsar) targetAsar = findFromRunningProcess();
   if (!targetAsar) targetAsar = findFromShortcuts();
   if (!targetAsar) targetAsar = findFromCommonPaths();

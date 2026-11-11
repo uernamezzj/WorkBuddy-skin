@@ -2,12 +2,16 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace WorkBuddyLauncher
 {
     static class Program
     {
+        private const string ConfigFileName = "workbuddy_location.cfg";
+
         private static readonly string[] KnownProjDirs = new string[]
         {
             AppDomain.CurrentDomain.BaseDirectory,
@@ -22,15 +26,15 @@ namespace WorkBuddyLauncher
         {
             try
             {
-                // 1. 查找 WorkBuddy 主程序
+                // 1. 全自动多级智能查找 WorkBuddy 主程序
                 string wbExe = FindWorkBuddyExe();
                 if (string.IsNullOrEmpty(wbExe) || !File.Exists(wbExe))
                 {
                     MessageBox.Show(
-                        "无法找到 WorkBuddy.exe，请确认 WorkBuddy 是否已正确安装。",
+                        "无法找到 WorkBuddy.exe 主程序。\n请确认 WorkBuddy 是否已安装，或在弹出的窗口中手动指定程序位置。",
                         "WorkBuddy 自愈启动器",
                         MessageBoxButtons.OK,
-                        MessageBoxIcon.Error
+                        MessageBoxIcon.Warning
                     );
                     return;
                 }
@@ -166,29 +170,151 @@ namespace WorkBuddyLauncher
 
         static string FindWorkBuddyExe()
         {
+            string cfgPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ConfigFileName);
+
+            // 1. 检查本地配置文件
+            if (File.Exists(cfgPath))
+            {
+                try
+                {
+                    string saved = File.ReadAllText(cfgPath, Encoding.UTF8).Trim();
+                    if (!string.IsNullOrEmpty(saved) && File.Exists(saved)) return saved;
+                }
+                catch {}
+            }
+
+            // 2. 检查启动器同目录与父目录
             string currentDir = AppDomain.CurrentDomain.BaseDirectory;
             string localWb = Path.Combine(currentDir, "WorkBuddy.exe");
-            if (File.Exists(localWb)) return localWb;
+            if (File.Exists(localWb)) { SaveConfig(cfgPath, localWb); return localWb; }
 
             string parentDir = Path.GetDirectoryName(currentDir.TrimEnd('\\', '/'));
             if (!string.IsNullOrEmpty(parentDir))
             {
                 string parentWb = Path.Combine(parentDir, "WorkBuddy.exe");
-                if (File.Exists(parentWb)) return parentWb;
+                if (File.Exists(parentWb)) { SaveConfig(cfgPath, parentWb); return parentWb; }
             }
 
-            string customPath = @"D:\Users\31305\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe";
-            if (File.Exists(customPath)) return customPath;
+            // 3. 检查当前运行中的进程
+            try
+            {
+                Process[] procs = Process.GetProcessesByName("WorkBuddy");
+                foreach (Process p in procs)
+                {
+                    try
+                    {
+                        string pPath = p.MainModule.FileName;
+                        if (!string.IsNullOrEmpty(pPath) && File.Exists(pPath))
+                        {
+                            SaveConfig(cfgPath, pPath);
+                            return pPath;
+                        }
+                    }
+                    catch {}
+                }
+            }
+            catch {}
 
+            // 4. 检查 Windows 注册表 (极速、全自动、100% 精确)
+            string[] regKeys = new string[]
+            {
+                @"HKEY_CURRENT_USER\Software\Classes\workbuddy\shell\open\command",
+                @"HKEY_CURRENT_USER\Software\Classes\Applications\WorkBuddy.exe\shell\open\command",
+                @"HKEY_LOCAL_MACHINE\Software\Classes\workbuddy\shell\open\command",
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths\WorkBuddy.exe",
+                @"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\WorkBuddy.exe"
+            };
+
+            foreach (string rk in regKeys)
+            {
+                try
+                {
+                    object val = Registry.GetValue(rk, "", null);
+                    if (val != null)
+                    {
+                        string p = ExtractExePath(val.ToString());
+                        if (!string.IsNullOrEmpty(p) && File.Exists(p))
+                        {
+                            SaveConfig(cfgPath, p);
+                            return p;
+                        }
+                    }
+                }
+                catch {}
+            }
+
+            // 5. 检查系统常见安装路径 (遍历所有驱动器)
+            string user = Environment.UserName;
             string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string userWb = Path.Combine(localApp, "Programs", "WorkBuddy", "WorkBuddy.exe");
-            if (File.Exists(userWb)) return userWb;
-
             string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string pfWb = Path.Combine(pf, "WorkBuddy", "WorkBuddy.exe");
-            if (File.Exists(pfWb)) return pfWb;
+            string pfx86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+
+            string[] commonTries = new string[]
+            {
+                Path.Combine(localApp, "Programs", "WorkBuddy", "WorkBuddy.exe"),
+                Path.Combine(pf, "WorkBuddy", "WorkBuddy.exe"),
+                Path.Combine(pfx86, "WorkBuddy", "WorkBuddy.exe"),
+                @"D:\Users\" + user + @"\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe",
+                @"C:\Users\" + user + @"\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe"
+            };
+
+            foreach (string ct in commonTries)
+            {
+                if (File.Exists(ct))
+                {
+                    SaveConfig(cfgPath, ct);
+                    return ct;
+                }
+            }
+
+            string[] drives = new string[] { "C", "D", "E", "F", "G" };
+            foreach (string d in drives)
+            {
+                string p1 = d + @":\Users\" + user + @"\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe";
+                if (File.Exists(p1)) { SaveConfig(cfgPath, p1); return p1; }
+                string p2 = d + @":\Programs\WorkBuddy\WorkBuddy.exe";
+                if (File.Exists(p2)) { SaveConfig(cfgPath, p2); return p2; }
+                string p3 = d + @":\WorkBuddy\WorkBuddy.exe";
+                if (File.Exists(p3)) { SaveConfig(cfgPath, p3); return p3; }
+            }
+
+            // 6. 若以上均未找到，弹出原生文件选择对话框让用户点选一次并记住
+            try
+            {
+                using (OpenFileDialog ofd = new OpenFileDialog())
+                {
+                    ofd.Title = "请选择 WorkBuddy.exe 主程序所在位置";
+                    ofd.Filter = "WorkBuddy 主程序 (WorkBuddy.exe)|WorkBuddy.exe|所有文件 (*.*)|*.*";
+                    ofd.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+                    if (ofd.ShowDialog() == DialogResult.OK && File.Exists(ofd.FileName))
+                    {
+                        SaveConfig(cfgPath, ofd.FileName);
+                        return ofd.FileName;
+                    }
+                }
+            }
+            catch {}
 
             return null;
+        }
+
+        static string ExtractExePath(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return null;
+            Match m = Regex.Match(raw, "\"([^\"]+WorkBuddy\\.exe)\"", RegexOptions.IgnoreCase);
+            if (m.Success) return m.Groups[1].Value;
+            m = Regex.Match(raw, "([^\\s\"]+WorkBuddy\\.exe)", RegexOptions.IgnoreCase);
+            if (m.Success) return m.Groups[1].Value;
+            return raw.Trim('"', ' ');
+        }
+
+        static void SaveConfig(string cfgPath, string val)
+        {
+            try
+            {
+                File.WriteAllText(cfgPath, val, Encoding.UTF8);
+            }
+            catch {}
         }
     }
 }

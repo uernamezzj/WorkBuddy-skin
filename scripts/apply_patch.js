@@ -2,6 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 
+const CFG_FILE = path.join(__dirname, '..', 'workbuddy_location.cfg');
+
 function normalizeAsarPath(inputPath) {
   if (!inputPath) return null;
   let p = inputPath.trim().replace(/^["']|["']$/g, '');
@@ -21,6 +23,32 @@ function normalizeAsarPath(inputPath) {
       if (fs.existsSync(asarSub)) return asarSub;
     }
   }
+  return null;
+}
+
+function findFromConfig() {
+  if (fs.existsSync(CFG_FILE)) {
+    try {
+      const saved = fs.readFileSync(CFG_FILE, 'utf8').trim();
+      const check = normalizeAsarPath(saved);
+      if (check) return check;
+    } catch (e) {}
+  }
+  return null;
+}
+
+function findFromRegistry() {
+  try {
+    const psCmd = `powershell -Command "(Get-ItemProperty -Path 'HKCU:\\Software\\Classes\\workbuddy\\shell\\open\\command' -ErrorAction SilentlyContinue).'(default)'"`;
+    const out = execSync(psCmd, { encoding: 'utf8' }).trim();
+    if (out) {
+      const m = out.match(/"([^"]+WorkBuddy\.exe)"/i) || out.match(/([^\s"]+WorkBuddy\.exe)/i);
+      if (m && m[1]) {
+        const check = normalizeAsarPath(m[1]);
+        if (check) return check;
+      }
+    }
+  } catch (e) {}
   return null;
 }
 
@@ -115,22 +143,32 @@ function main() {
     targetAsar = normalizeAsarPath(process.argv[2]);
   }
 
-  // 2. 检查运行中进程
+  // 2. 本地缓存配置
+  if (!targetAsar) {
+    targetAsar = findFromConfig();
+  }
+
+  // 3. Windows 注册表快速命中
+  if (!targetAsar) {
+    targetAsar = findFromRegistry();
+  }
+
+  // 4. 检查运行中进程
   if (!targetAsar) {
     targetAsar = findFromRunningProcess();
   }
 
-  // 3. 检查快捷方式
+  // 5. 检查快捷方式
   if (!targetAsar) {
     targetAsar = findFromShortcuts();
   }
 
-  // 4. 常见路径全盘穷举
+  // 6. 常见路径全盘穷举
   if (!targetAsar) {
     targetAsar = findFromCommonPaths();
   }
 
-  // 5. 若均未找到，自动弹出 Windows 原生文件选择对话框
+  // 7. 若均未找到，自动弹出 Windows 原生文件选择对话框
   if (!targetAsar) {
     targetAsar = askUserViaFileDialog();
   }
@@ -142,6 +180,14 @@ function main() {
   }
 
   console.log('\nFound WorkBuddy app.asar at:', targetAsar);
+
+  // 写入配置供 Launcher 和批处理秒读
+  try {
+    const wbExe = path.join(path.dirname(targetAsar), '..', 'WorkBuddy.exe');
+    if (fs.existsSync(wbExe)) {
+      fs.writeFileSync(CFG_FILE, wbExe, 'utf8');
+    }
+  } catch (e) {}
 
   // 确保注入前结束 WorkBuddy 进程
   try {
