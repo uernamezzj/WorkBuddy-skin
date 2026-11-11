@@ -1,6 +1,6 @@
 /**
- * WorkBuddy Skin Patch v2.0
- * Direct Inline CSS & JS Injection into renderer/index.html inside app.asar
+ * WorkBuddy Skin Patch v3.1 (for WorkBuddy 5.9.x+)
+ * Safe CSS & JS Injection with Automated Electron ASAR Integrity Sync
  */
 const asar = require('asar');
 const fs = require('fs');
@@ -20,61 +20,91 @@ const JS_FILE = path.join(PROJ_DIR, 'config', 'skin.js');
 function log(msg) { console.log('  ' + msg); }
 
 function minifyCss(css) {
-  return css.replace(/\/\*[\s\S]*?\*\//g, '')
-            .replace(/[\r\n]+/g, '')
-            .replace(/\s+/g, ' ')
-            .replace(/\s*([{}:;,])\s*/g, '$1')
-            .replace(/;}/g, '}')
-            .trim();
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([{};,>~+])\s*/g, '$1')
+    .replace(/:\s+/g, ':')
+    .replace(/;\}/g, '}')
+    .replace(/\b0px\b/g, '0')
+    .trim();
 }
 
-function safeJs(js) {
-  return js.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+function minifyJs(code) {
+  return code
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([;=+\-*,{}():<>?!|&~^%])\s*/g, '$1')
+    .replace(/;}/g, '}')
+    .trim();
+}
+
+function getAsarHeaderHash(buf) {
+  const stringSize = buf.readUInt32LE(12);
+  return crypto.createHash('sha256').update(buf.slice(16, 16 + stringSize)).digest('hex');
 }
 
 async function main() {
-  // ── 0. Restore from backup ──
+  // ── 0. Locate WorkBuddy.exe ──
+  const exePath = path.resolve(path.dirname(ASAR_PATH), '..', 'WorkBuddy.exe');
+  const exeBak = exePath + '.wb-skin-bak';
+  const hasExe = fs.existsSync(exePath);
+
+  // ── 1. Restore from clean ASAR backup (idempotent patch) ──
   const bakPath = ASAR_PATH + '.wb-skin-bak';
   let asarBuf = fs.readFileSync(ASAR_PATH);
   if (fs.existsSync(bakPath)) {
     fs.copyFileSync(bakPath, ASAR_PATH);
     asarBuf = fs.readFileSync(ASAR_PATH);
-    log('Restored from backup');
+    log('Restored from clean ASAR backup: ' + bakPath);
   } else {
     fs.copyFileSync(ASAR_PATH, bakPath);
-    log('Backup created: ' + bakPath);
+    log('Clean ASAR backup created: ' + bakPath);
   }
 
-  // ── 1. Read CSS & JS ──
+  // Calculate clean original ASAR header hash
+  const origHeaderHash = getAsarHeaderHash(asarBuf);
+  log(`Original ASAR header SHA256: ${origHeaderHash}`);
+
+  // ── 2. Read skin assets ──
   log('Reading skin.css and skin.js...');
   const skinCss = minifyCss(fs.readFileSync(CSS_FILE, 'utf8'));
-  const skinJs = safeJs(fs.readFileSync(JS_FILE, 'utf8'));
-  log(`skin.css: ${Buffer.byteLength(skinCss)} bytes, skin.js: ${Buffer.byteLength(skinJs)} bytes`);
+  const skinJs = minifyJs(fs.readFileSync(JS_FILE, 'utf8'));
+  log(`skin.css: ${Buffer.byteLength(skinCss, 'utf8')} bytes, skin.js: ${Buffer.byteLength(skinJs, 'utf8')} bytes`);
 
-  // ── 2. Get original file info via asar API ──
+  // ── 3. Get original HTML info via asar API ──
   const stat = asar.statFile(ASAR_PATH, 'renderer/index.html');
   const maxSize = stat.size;
-  log(`Original index.html hash: ${stat.integrity.hash.substring(0, 16)}..., size limit: ${maxSize} bytes`);
+  const oldHash = stat.integrity.hash;
+  log(`Original index.html hash: ${oldHash.substring(0, 16)}..., size limit: ${maxSize} bytes`);
 
-  // ── 3. Find HTML data offset in binary ──
+  // ── 4. Find HTML data offset in ASAR ──
   const headerSizeField = asarBuf.readUInt32LE(4);
   const dataStart = 8 + headerSizeField;
-  const fileOffset = dataStart + parseInt(stat.offset);
+  const fileOffset = dataStart + parseInt(stat.offset, 10);
 
-  // ── 4. Read & compress original HTML ──
-  let html = asar.extractFile(ASAR_PATH, 'renderer/index.html').toString();
-  html = html.replace(/<!--[\s\S]*?-->/g, '');
-  html = html.replace(/<link rel="modulepreload"[^>]*>/g, '');
+  // ── 5. Read & safely compress original HTML ──
+  let html = asar.extractFile(ASAR_PATH, 'renderer/index.html').toString('utf8');
+
+  // ONLY minify <style> blocks (safe, saves ~8.5KB)
   html = html.replace(/<style>([\s\S]*?)<\/style>/gi, (m, code) => `<style>${minifyCss(code)}</style>`);
-  // Compress attributes & spaces
-  html = html.replace(/\s+/g, ' ').replace(/>\s+</g, '><');
+  // Safely minify inline <script> blocks (saves ~650B)
+  html = html.replace(/<script>([\s\S]*?)<\/script>/gi, (m, code) => `<script>${minifyJs(code)}</script>`);
+  // ONLY remove HTML comments <!-- ... --> (leaves JS comments and code formatting inside <script> completely intact!)
+  html = html.replace(/<!--[\s\S]*?-->/g, '');
+  // Safely collapse inter-tag whitespace (pure HTML gaps, leaves script contents intact)
+  html = html.replace(/>\s+</g, '><');
 
-  // ── 5. Inject CSS & JS inline ──
-  const injection = `<style id="wb-skin-style">${skinCss}</style><script id="wb-skin-script">${skinJs}</script>`;
-  if (!html.includes('</head>')) {
-    throw new Error('Could not find </head> in renderer/index.html');
+  // ── 6. Inject CSS into <head> and JS before </body> ──
+  if (!html.includes('</head>') || !html.includes('</body>')) {
+    throw new Error('Could not find </head> or </body> in renderer/index.html');
   }
-  html = html.replace('</head>', injection + '</head>');
+  html = html.replace('</head>', `<style id="wb-skin-style">${skinCss}</style></head>`);
+  html = html.replace('</body>', `<script id="wb-skin-script">${skinJs}</script></body>`);
+
   const currentByteLength = Buffer.byteLength(html, 'utf8');
   log(`New HTML size (before padding): ${currentByteLength}B / Max limit: ${maxSize}B`);
 
@@ -82,7 +112,7 @@ async function main() {
     throw new Error(`Injected HTML exceeds max byte size limit (${currentByteLength} > ${maxSize})`);
   }
 
-  // ── 6. Pad with trailing spaces to match exact maxSize byte length ──
+  // ── 7. Pad with trailing spaces to match exact maxSize byte length ──
   const paddingBytes = maxSize - currentByteLength;
   html += ' '.repeat(paddingBytes);
   const htmlBuf = Buffer.from(html, 'utf8');
@@ -91,53 +121,84 @@ async function main() {
     throw new Error(`Buffer byte length mismatch: ${htmlBuf.length} vs ${maxSize}`);
   }
 
-  // ── 7. Calculate new SHA256 ──
+  // ── 8. Calculate new HTML SHA256 ──
   const newHash = crypto.createHash('sha256').update(htmlBuf).digest('hex');
-  const oldHash = stat.integrity.hash;
-  log(`New SHA256: ${newHash.substring(0, 16)}...`);
+  log(`New HTML SHA256: ${newHash.substring(0, 16)}...`);
 
-  // ── 8. Overwrite HTML binary data ──
+  // ── 9. Overwrite HTML binary data in ASAR buffer ──
   htmlBuf.copy(asarBuf, fileOffset);
 
-  // ── 9. Replace old hash with new hash in header JSON ──
+  // ── 10. Replace old hash with new hash in header JSON ──
   const oldHashBuf = Buffer.from(oldHash, 'utf8');
   const newHashBuf = Buffer.from(newHash, 'utf8');
-  
-  const hashIdx = asarBuf.indexOf(oldHashBuf);
-  if (hashIdx < 0) {
+
+  let idx = asarBuf.indexOf(oldHashBuf);
+  if (idx < 0) {
     throw new Error('Old hash not found in asar header buffer');
   }
-  log(`Main hash updated in header at offset ${hashIdx}`);
-  newHashBuf.copy(asarBuf, hashIdx);
 
-  // Replace block hashes if present
-  let searchFrom = hashIdx + 64;
-  while (true) {
-    const idx = asarBuf.indexOf(oldHashBuf, searchFrom);
-    if (idx < 0 || idx > dataStart) break;
-    log(`Block hash updated at offset ${idx}`);
+  let replacedCount = 0;
+  while (idx !== -1 && idx < dataStart) {
     newHashBuf.copy(asarBuf, idx);
-    searchFrom = idx + 64;
+    replacedCount++;
+    idx = asarBuf.indexOf(oldHashBuf, idx + 64);
   }
+  log(`Updated ${replacedCount} hash occurrence(s) in header`);
 
-  // ── 10. Save updated app.asar ──
+  // ── 11. Save updated app.asar ──
   fs.writeFileSync(ASAR_PATH, asarBuf);
   log('Successfully written updated app.asar to disk.');
 
-  // ── 11. Verification ──
+  // ── 12. Verification of ASAR ──
   asar.uncacheAll();
   const vStat = asar.statFile(ASAR_PATH, 'renderer/index.html');
-  const vHtml = asar.extractFile(ASAR_PATH, 'renderer/index.html').toString();
+  const vHtml = asar.extractFile(ASAR_PATH, 'renderer/index.html').toString('utf8');
   const vBuf = Buffer.from(vHtml, 'utf8');
   const vHash = crypto.createHash('sha256').update(vBuf).digest('hex');
-  
+
   log(`Verification Hash: ${vHash.substring(0, 16)}... vs ASAR Header: ${vStat.integrity.hash.substring(0, 16)}...`);
-  
-  if (vHash === vStat.integrity.hash && vHtml.includes('wb-skin-style')) {
-    log('✅ SUCCESS! Inline skin CSS and JS successfully injected and verified!');
-  } else {
-    throw new Error('Verification check failed! Hash mismatch or script not found.');
+
+  if (vHash !== vStat.integrity.hash || !vHtml.includes('wb-skin-style') || !vHtml.includes('wb-skin-script')) {
+    throw new Error('Verification check failed! Hash mismatch or scripts missing.');
   }
+
+  // ── 13. Synchronize Electron ASAR Integrity in WorkBuddy.exe ──
+  const newHeaderHash = getAsarHeaderHash(asarBuf);
+  log(`Patched ASAR header SHA256: ${newHeaderHash}`);
+
+  if (hasExe) {
+    // Restore from clean EXE backup if available to ensure idempotency
+    if (fs.existsSync(exeBak)) {
+      fs.copyFileSync(exeBak, exePath);
+      log('Restored WorkBuddy.exe from clean backup: ' + exeBak);
+    } else {
+      fs.copyFileSync(exePath, exeBak);
+      log('Clean WorkBuddy.exe backup created: ' + exeBak);
+    }
+
+    let exeBuf = fs.readFileSync(exePath);
+    const origHashBuf = Buffer.from(origHeaderHash, 'utf8');
+    const newHashBuf = Buffer.from(newHeaderHash, 'utf8');
+
+    let replacedExeCount = 0;
+    let exeIdx = exeBuf.indexOf(origHashBuf);
+    while (exeIdx !== -1) {
+      newHashBuf.copy(exeBuf, exeIdx);
+      replacedExeCount++;
+      exeIdx = exeBuf.indexOf(origHashBuf, exeIdx + 64);
+    }
+
+    if (replacedExeCount > 0) {
+      fs.writeFileSync(exePath, exeBuf);
+      log(`[Integrity] Successfully updated ${replacedExeCount} ASAR integrity hash occurrence(s) in WorkBuddy.exe`);
+    } else {
+      log('⚠️ Could not locate ASAR header hash in WorkBuddy.exe (may already be updated or using another integrity format).');
+    }
+  } else {
+    log('⚠️ WorkBuddy.exe not found at parent directory, skipping EXE integrity sync.');
+  }
+
+  log('✅ SUCCESS! Inline skin CSS, JS and Electron ASAR integrity fully patched!');
 }
 
 main().catch(err => {

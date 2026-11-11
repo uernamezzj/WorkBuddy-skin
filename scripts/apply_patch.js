@@ -155,6 +155,17 @@ function main() {
     console.error('\n❌ Patch execution failed:', e.message);
     process.exit(1);
   }
+
+  // 同步更新应用程序图标（Assets、resources 与 PE 图标）
+  try {
+    const iconScript = path.join(__dirname, 'update_all_icons.py');
+    if (fs.existsSync(iconScript)) {
+      console.log('\n🎨 Updating application & taskbar icons...');
+      execSync(`python "${iconScript}"`, { stdio: 'inherit' });
+    }
+  } catch (e) {
+    console.warn('⚠️ Icon asset update warning:', e.message);
+  }
 }
 
 main();

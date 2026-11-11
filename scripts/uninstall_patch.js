@@ -129,13 +129,35 @@ function main() {
     execSync('taskkill /f /im WorkBuddy.exe', { stdio: 'ignore' });
   } catch (e) {}
 
-  const bakPath = targetAsar + '.wb-skin-bak';
-  if (fs.existsSync(bakPath)) {
-    fs.copyFileSync(bakPath, targetAsar);
-    fs.unlinkSync(bakPath);
-    console.log('\n✅ Successfully restored WorkBuddy to original state!');
+  let restoredCount = 0;
+
+  // 1. Restore app.asar
+  const asarBak = targetAsar + '.wb-skin-bak';
+  if (fs.existsSync(asarBak)) {
+    fs.copyFileSync(asarBak, targetAsar);
+    fs.unlinkSync(asarBak);
+    console.log('✅ Restored original app.asar from backup.');
+    restoredCount++;
   } else {
-    console.log('\n⚠️ Backup file not found. WorkBuddy may already be in original state.');
+    console.log('ℹ️ app.asar backup not found or already restored.');
+  }
+
+  // 2. Restore WorkBuddy.exe
+  const exePath = path.resolve(path.dirname(targetAsar), '..', 'WorkBuddy.exe');
+  const exeBak = exePath + '.wb-skin-bak';
+  if (fs.existsSync(exeBak)) {
+    fs.copyFileSync(exeBak, exePath);
+    fs.unlinkSync(exeBak);
+    console.log('✅ Restored original WorkBuddy.exe from backup.');
+    restoredCount++;
+  } else {
+    console.log('ℹ️ WorkBuddy.exe backup not found or already restored.');
+  }
+
+  if (restoredCount > 0) {
+    console.log('\n🎉 Successfully restored WorkBuddy to official clean state!');
+  } else {
+    console.log('\n⚠️ No backups were found. WorkBuddy may already be in official clean state.');
   }
 }
 

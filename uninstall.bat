@@ -1,18 +1,20 @@
 @echo off
-title WorkBuddy Skin - Uninstaller
+chcp 936 >nul
+title WorkBuddy 换肤卸载还原器
 
-echo ==================================================
-echo   WorkBuddy Custom Skin - Uninstaller
-echo ==================================================
+echo ========================================================
+echo   WorkBuddy 皮肤一键卸载还原程序
+echo   将 app.asar 与 WorkBuddy.exe 还原为官方纯净版
+echo ========================================================
 echo.
 
-node scripts/uninstall_patch.js %*
+node "%~dp0scripts\uninstall_patch.js" %*
 
 echo.
 if %ERRORLEVEL% EQU 0 (
-    echo [SUCCESS] WorkBuddy skin uninstalled and original state restored.
+    echo [成功] WorkBuddy 已完全恢复为官方原装纯净状态。
 ) else (
-    echo [ERROR] Failed to uninstall skin patch.
+    echo [错误] 卸载恢复失败。
 )
 echo.
 pause
