@@ -1,11 +1,11 @@
-(function(){
+(function(){var R=Math.round,M=Math.max,N=Math.min;
   var S='wb_skin_v1',d=document,b,zm=0,lastW=0;
   function $(i){return d.getElementById(i)}
-  function load(){try{return JSON.parse(localStorage.getItem(S)||'{}')}catch(e){return{}}}
-  function save(k,v){var s=load();s[k]=v;localStorage.setItem(S,JSON.stringify(s))}
+  function load(){try{return JSON.parse(localStorage[S]||'{}')}catch(e){return{}}}
+  function save(k,v){var s=load();s[k]=v;localStorage[S]=JSON.stringify(s))}
 
   function applyZoom(l){
-    zm=Math.max(-4,Math.min(8,l));
+    zm=M(-4,N(8,l));
     d.documentElement.style.setProperty('--wb-chat-zoom',(1+zm*0.08).toFixed(2));
     save('z',zm);
   }
@@ -35,40 +35,40 @@
       var img=new Image();
       img.onload=function(){
         var iw=img.naturalWidth,ih=img.naturalHeight,sw=window.screen.width||1920,sh=window.screen.height||1080;
-        var asp=sw/sh,tw=Math.min(sw,2560),th=Math.round(tw/asp);
+        var asp=sw/sh,tw=N(sw,2560),th=R(tw/asp);
         var m=d.createElement('div');
         m.className='__p';
         m.innerHTML='<div class="__po"></div><div class="__pb">' +
-          '<div class="__ph"><b>裁剪壁纸</b><span id="__cx" style="cursor:pointer;font-size:20px">&times;</span></div>' +
+          '<div class="__ph"><b>裁剪壁纸</b><span id="__cx" class="__cls">&times;</span></div>' +
           '<div class="__carea" id="__ca"><img id="__ci" src="'+e.target.result+'"><div id="__wbc_b"><div class="__cgrid"></div></div></div>' +
           '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">' +
             '<button id="__cc" class="__btn __btn_d">取消</button><button id="__co" class="__btn __btn_p">应用</button>' +
           '</div></div>';
         d.body.appendChild(m);
         var area=$('__ca'),cImg=$('__ci'),box=$('__wbc_b');
-        var sc=Math.min(520/iw,320/ih,1),pw=Math.round(iw*sc),ph=Math.round(ih*sc);
+        var sc=N(520/iw,320/ih,1),pw=R(iw*sc),ph=R(ih*sc);
         cImg.style.width=area.style.width=pw+'px';
         cImg.style.height=area.style.height=ph+'px';
-        var bw=pw/ph>asp?Math.round(ph*asp):pw,bh=pw/ph>asp?ph:Math.round(pw/asp);
-        var bx=Math.round((pw-bw)/2),by=Math.round((ph-bh)/2);
+        var bw=pw/ph>asp?R(ph*asp):pw,bh=pw/ph>asp?ph:R(pw/asp);
+        var bx=R((pw-bw)/2),by=R((ph-bh)/2);
         function upd(){box.style.cssText='left:'+bx+'px;top:'+by+'px;width:'+bw+'px;height:'+bh+'px'}
         upd();
         var drag=0,sx,sy,ox,oy;
         box.onmousedown=function(ev){ev.preventDefault();drag=1;sx=ev.clientX;sy=ev.clientY;ox=bx;oy=by};
         d.onmousemove=function(ev){
           if(!drag)return;
-          bx=Math.max(0,Math.min(pw-bw,ox+ev.clientX-sx));
-          by=Math.max(0,Math.min(ph-bh,oy+ev.clientY-sy));
+          bx=M(0,N(pw-bw,ox+ev.clientX-sx));
+          by=M(0,N(ph-bh,oy+ev.clientY-sy));
           upd();
         };
         d.onmouseup=function(){drag=0};
         area.onwheel=function(ev){
           ev.preventDefault();
-          var nbw=Math.round(bw*(ev.deltaY<0?1.08:0.92)),nbh=Math.round(nbw/asp);
+          var nbw=R(bw*(ev.deltaY<0?1.08:0.92)),nbh=R(nbw/asp);
           if(nbw<=pw&&nbh<=ph&&nbw>=60){
             var rc=area.getBoundingClientRect(),cx=ev.clientX-rc.left,cy=ev.clientY-rc.top;
-            bx=Math.max(0,Math.min(pw-nbw,Math.round(cx-(cx-bx)/bw*nbw)));
-            by=Math.max(0,Math.min(ph-nbh,Math.round(cy-(cy-by)/bh*nbh)));
+            bx=M(0,N(pw-nbw,R(cx-(cx-bx)/bw*nbw)));
+            by=M(0,N(ph-nbh,R(cy-(cy-by)/bh*nbh)));
             bw=nbw;bh=nbh;
             upd();
           }
@@ -78,7 +78,7 @@
         $('__co').onclick=function(){
           var f=iw/pw,cv=d.createElement('canvas');cv.width=tw;cv.height=th;
           var ctx=cv.getContext('2d');ctx.imageSmoothingQuality='high';
-          ctx.drawImage(img,Math.round(bx*f),Math.round(by*f),Math.round(bw*f),Math.round(bh*f),0,0,tw,th);
+          ctx.drawImage(img,R(bx*f),R(by*f),R(bw*f),R(bh*f),0,0,tw,th);
           var res=cv.toDataURL('image/jpeg',0.82);close();cb(res);
         };
       };
@@ -90,9 +90,9 @@
   var AVATAR='data:image/webp;base64,UklGRuoAAABXRUJQVlA4IN4AAAAwBgCdASocABwAPo00l0elIqIhN/VYAKARiWQAs69QnysGWTRSDkY8ebIWcUJH0Yl08D4Xm05QkJwAAP78q7IOiK1QltwKHIpJzkH5E+AF7G37syFMkekYYO9+/RBJtv6mD8YQx8mC3CQlA/48pqVWSrlSNPYxe6i4S6EGnhF/LGyH2I6IZ5Zc38d3KaQgFavqow8icsxXgFi0r9PTJ1jUbASCIPWRNyJTxCjgD+RWKMkOS/nPJKfv2x/7Yyb5/FiicMyFSXAJDjS7E5TkmbqRYWL8+//rIq1XtPsgAAA=';
 
   function applyAvatar(){
-    var old=d.querySelectorAll('.wb-custom-avatar');
+    var old=d.querySelectorAll('.wb-av');
     for(var k=0;k<old.length;k++)old[k].remove();
-    var imgs=d.querySelectorAll('.user-menu-trigger-avatar-img,.user-menu-trigger img,.account-panel__avatar img,img[alt="user avatar"],.user-menu-header img');
+    var imgs=d.querySelectorAll('.umt-av,.user-menu-trigger img,.account-panel__avatar img,img[alt="user avatar"],.user-menu-header img');
     for(var i=0;i<imgs.length;i++){
       var im=imgs[i];
       if(im.closest('#__wbp'))continue;
@@ -112,7 +112,7 @@
     var item=d.createElement('div');
     item.id='__wbs';
     item.className='user-menu-item';
-    item.innerHTML='<span>🎨</span><span style="flex:1">外观设置</span><span style="color:#94a3b8;font-size:11px">Ctrl+Shift+S</span>';
+    item.innerHTML='<span>🎨</span><span class="__flex1">外观设置</span><span style="color:#94a3b8;font-size:11px">Ctrl+Shift+S</span>';
     item.onclick=function(e){e.preventDefault();e.stopPropagation();showPanel()};
     var ref=c.querySelector('.user-menu-item--logout')||c.querySelector('.user-menu-separator')||c.lastElementChild;
     if(ref)c.insertBefore(item,ref);
@@ -129,12 +129,12 @@
     pn.id='__wbp';pn.className='__p';
     pn.innerHTML='<div class="__po" id="__wbp_ov"></div>' +
       '<div class="__pb">' +
-        '<div class="__ph"><b>外观设置</b><span id="__wbp_x" style="cursor:pointer;font-size:20px">&times;</span></div>' +
-        row('wg_op','界面遮罩不透明度',op,'%',100) +
+        '<div class="__ph"><b>外观设置</b><span id="__wbp_x" class="__cls">&times;</span></div>' +
+        row('wg_op','遮罩不透明度',op,'%',100) +
         '<div class="__hr"></div>' +
-        '<div><div style="font-weight:600;margin:6px 0">背景壁纸</div><div style="display:flex;gap:8px"><label class="__btn __btn_p">选择并裁剪<input type="file" id="wg_bp" accept="image/*" style="display:none"></label><button id="wg_bc" class="__btn __btn_d" style="'+(c.bg?'':'display:none')+'">移除壁纸</button></div></div>' +
-        '<label style="display:flex;gap:6px;align-items:center;margin-top:12px;cursor:pointer;font-size:12px"><input type="checkbox" id="wg_an" '+(anim?'checked':'')+'> 平滑过渡动画</label>' +
-        '<div style="text-align:center;margin-top:16px"><button id="wg_reset" class="__btn __btn_r">恢复默认</button></div>' +
+        '<div><div class="__lbl">背景壁纸</div><div class="__flex"><label class="__btn __btn_p">选择并裁剪<input type="file" id="wg_bp" accept="image/*" style="display:none"></label><button id="wg_bc" class="__btn __btn_d" style="'+(c.bg?'':'display:none')+'">移除壁纸</button></div></div>' +
+        '<label class="__chk"><input type="checkbox" id="wg_an" '+(anim?'checked':'')+'> 平滑动画</label>' +
+        '<div class="__tc"><button id="wg_reset" class="__btn __btn_r">恢复默认</button></div>' +
       '</div>';
     b.appendChild(pn);
     $('__wbp_x').onclick=$('__wbp_ov').onclick=function(){pn.remove()};
@@ -145,7 +145,7 @@
     };
     $('wg_bc').onclick=function(){applyBg('');save('bg','');$('wg_bp').value='';$('wg_bc').style.display='none'};
     $('wg_an').onchange=function(){b.classList.toggle('wb-anim',this.checked);save('an',this.checked?1:0)};
-    $('wg_reset').onclick=function(){localStorage.removeItem(S);location.reload()};
+    $('wg_reset').onclick=function(){delete localStorage[S];location.reload()};
   }
 
   function init(){
@@ -161,8 +161,8 @@
 
     injectMenuItem();
     applyAvatar();
-    d.addEventListener('click',function(){setTimeout(function(){injectMenuItem();applyAvatar()},50)});
-    new MutationObserver(function(){injectMenuItem();applyAvatar()}).observe(b,{childList:true,subtree:true});
+    d.addEventListener('click',function(){setTimeout(function(){var R=Math.round,M=Math.max,N=Math.min;injectMenuItem();applyAvatar()},50)});
+    new MutationObserver(function(){var R=Math.round,M=Math.max,N=Math.min;injectMenuItem();applyAvatar()}).observe(b,{childList:true,subtree:true});
     setInterval(applyAvatar,500);
 
     window.addEventListener('wheel',function(e){
