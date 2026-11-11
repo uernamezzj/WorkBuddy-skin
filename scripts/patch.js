@@ -1,5 +1,5 @@
 /**
- * WorkBuddy Skin Patch v3.1 (for WorkBuddy 5.9.x+)
+ * WorkBuddy Skin Patch v3.1 (for WorkBuddy / WorkBuddyAI 5.9.x+)
  * Safe CSS & JS Injection with Automated Electron ASAR Integrity Sync
  */
 const asar = require('asar');
@@ -48,10 +48,19 @@ function getAsarHeaderHash(buf) {
 }
 
 async function main() {
-  // ── 0. Locate WorkBuddy.exe ──
-  const exePath = path.resolve(path.dirname(ASAR_PATH), '..', 'WorkBuddy.exe');
+  // ── 0. Locate WorkBuddy.exe or WorkBuddyAI.exe ──
+  const parentDir = path.resolve(path.dirname(ASAR_PATH), '..');
+  let exePath = path.join(parentDir, 'WorkBuddy.exe');
+  if (!fs.existsSync(exePath)) {
+    const aiExe = path.join(parentDir, 'WorkBuddyAI.exe');
+    if (fs.existsSync(aiExe)) {
+      exePath = aiExe;
+    }
+  }
+  const exeName = path.basename(exePath);
   const exeBak = exePath + '.wb-skin-bak';
   const hasExe = fs.existsSync(exePath);
+  log(`Target executable: ${exePath} (exists: ${hasExe})`);
 
   // ── 1. Restore from clean ASAR backup (idempotent patch) ──
   const bakPath = ASAR_PATH + '.wb-skin-bak';
@@ -162,7 +171,7 @@ async function main() {
     throw new Error('Verification check failed! Hash mismatch or scripts missing.');
   }
 
-  // ── 13. Synchronize Electron ASAR Integrity in WorkBuddy.exe ──
+  // ── 13. Synchronize Electron ASAR Integrity in Target Executable ──
   const newHeaderHash = getAsarHeaderHash(asarBuf);
   log(`Patched ASAR header SHA256: ${newHeaderHash}`);
 
@@ -170,10 +179,10 @@ async function main() {
     // Restore from clean EXE backup if available to ensure idempotency
     if (fs.existsSync(exeBak)) {
       fs.copyFileSync(exeBak, exePath);
-      log('Restored WorkBuddy.exe from clean backup: ' + exeBak);
+      log(`Restored ${exeName} from clean backup: ${exeBak}`);
     } else {
       fs.copyFileSync(exePath, exeBak);
-      log('Clean WorkBuddy.exe backup created: ' + exeBak);
+      log(`Clean ${exeName} backup created: ${exeBak}`);
     }
 
     let exeBuf = fs.readFileSync(exePath);
@@ -190,12 +199,12 @@ async function main() {
 
     if (replacedExeCount > 0) {
       fs.writeFileSync(exePath, exeBuf);
-      log(`[Integrity] Successfully updated ${replacedExeCount} ASAR integrity hash occurrence(s) in WorkBuddy.exe`);
+      log(`[Integrity] Successfully updated ${replacedExeCount} ASAR integrity hash occurrence(s) in ${exeName}`);
     } else {
-      log('⚠️ Could not locate ASAR header hash in WorkBuddy.exe (may already be updated or using another integrity format).');
+      log(`⚠️ Could not locate ASAR header hash in ${exeName} (may already be updated or using another integrity format).`);
     }
   } else {
-    log('⚠️ WorkBuddy.exe not found at parent directory, skipping EXE integrity sync.');
+    log(`⚠️ Target executable not found at parent directory, skipping EXE integrity sync.`);
   }
 
   log('✅ SUCCESS! Inline skin CSS, JS and Electron ASAR integrity fully patched!');

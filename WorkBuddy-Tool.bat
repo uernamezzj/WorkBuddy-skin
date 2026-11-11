@@ -36,6 +36,7 @@ echo ========================================================
 echo.
 echo 正在检查并关闭运行中的 WorkBuddy 进程...
 taskkill /f /im WorkBuddy.exe >nul 2>&1
+taskkill /f /im WorkBuddyAI.exe >nul 2>&1
 python "%~dp0scripts\update_all_icons.py"
 echo.
 echo [完成] 图标资源已更新完成！
@@ -52,6 +53,7 @@ echo ========================================================
 echo.
 echo 正在检查并关闭运行中的 WorkBuddy 进程...
 taskkill /f /im WorkBuddy.exe >nul 2>&1
+taskkill /f /im WorkBuddyAI.exe >nul 2>&1
 node "%~dp0scripts\apply_patch.js"
 echo.
 if %ERRORLEVEL% EQU 0 (
@@ -73,6 +75,7 @@ echo ========================================================
 echo.
 echo 正在检查并关闭运行中的 WorkBuddy 进程...
 taskkill /f /im WorkBuddy.exe >nul 2>&1
+taskkill /f /im WorkBuddyAI.exe >nul 2>&1
 node "%~dp0scripts\uninstall_patch.js"
 echo.
 if %ERRORLEVEL% EQU 0 (

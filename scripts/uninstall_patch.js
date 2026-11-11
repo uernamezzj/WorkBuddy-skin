@@ -12,7 +12,7 @@ function normalizeAsarPath(inputPath) {
     const stat = fs.statSync(p);
     if (stat.isFile()) {
       if (p.endsWith('app.asar')) return p;
-      if (p.endsWith('WorkBuddy.exe')) {
+      if (/WorkBuddy(AI)?\.exe$/i.test(p)) {
         const asar = path.join(path.dirname(p), 'resources', 'app.asar');
         if (fs.existsSync(asar)) return asar;
       }
@@ -31,43 +31,54 @@ function findFromConfig() {
     try {
       const saved = fs.readFileSync(CFG_FILE, 'utf8').trim();
       const check = normalizeAsarPath(saved);
-      if (check) return check;
+      if (check) return [check];
     } catch (e) {}
   }
-  return null;
+  return [];
 }
 
 function findFromRegistry() {
-  try {
-    const psCmd = `powershell -Command "(Get-ItemProperty -Path 'HKCU:\\Software\\Classes\\workbuddy\\shell\\open\\command' -ErrorAction SilentlyContinue).'(default)'"`;
-    const out = execSync(psCmd, { encoding: 'utf8' }).trim();
-    if (out) {
-      const m = out.match(/"([^"]+WorkBuddy\.exe)"/i) || out.match(/([^\s"]+WorkBuddy\.exe)/i);
-      if (m && m[1]) {
-        const check = normalizeAsarPath(m[1]);
-        if (check) return check;
+  const list = [];
+  const regPaths = [
+    'HKCU:\\Software\\Classes\\workbuddy\\shell\\open\\command',
+    'HKCU:\\Software\\Classes\\workbuddyai\\shell\\open\\command',
+    'HKCU:\\Software\\Classes\\Applications\\WorkBuddy.exe\\shell\\open\\command',
+    'HKCU:\\Software\\Classes\\Applications\\WorkBuddyAI.exe\\shell\\open\\command'
+  ];
+  for (const rp of regPaths) {
+    try {
+      const psCmd = `powershell -Command "(Get-ItemProperty -Path '${rp}' -ErrorAction SilentlyContinue).'(default)'"`;
+      const out = execSync(psCmd, { encoding: 'utf8' }).trim();
+      if (out) {
+        const m = out.match(/"([^"]+WorkBuddy(?:AI)?\.exe)"/i) || out.match(/([^\s"]+WorkBuddy(?:AI)?\.exe)/i);
+        if (m && m[1]) {
+          const check = normalizeAsarPath(m[1]);
+          if (check && !list.includes(check)) list.push(check);
+        }
       }
-    }
-  } catch (e) {}
-  return null;
+    } catch (e) {}
+  }
+  return list;
 }
 
 function findFromRunningProcess() {
+  const list = [];
   try {
-    const cmd = `powershell -Command "Get-Process WorkBuddy -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Path"`;
+    const cmd = `powershell -Command "Get-Process -Name WorkBuddy,WorkBuddyAI -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Path"`;
     const out = execSync(cmd, { encoding: 'utf8' }).trim();
     if (out) {
       const lines = out.split(/[\r\n]+/);
       for (let l of lines) {
         const check = normalizeAsarPath(l);
-        if (check) return check;
+        if (check && !list.includes(check)) list.push(check);
       }
     }
   } catch (e) {}
-  return null;
+  return list;
 }
 
 function findFromShortcuts() {
+  const list = [];
   try {
     const psCmd = `powershell -Command "$sh = New-Object -ComObject WScript.Shell; Get-ChildItem -Path '$env:APPDATA\\Microsoft\\Windows\\Start Menu', '$env:USERPROFILE\\Desktop', '$env:PUBLIC\\Desktop' -Filter '*WorkBuddy*.lnk' -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $sh.CreateShortcut($_.FullName).TargetPath }"`;
     const out = execSync(psCmd, { encoding: 'utf8' }).trim();
@@ -75,14 +86,15 @@ function findFromShortcuts() {
       const lines = out.split(/[\r\n]+/);
       for (let l of lines) {
         const check = normalizeAsarPath(l);
-        if (check) return check;
+        if (check && !list.includes(check)) list.push(check);
       }
     }
   } catch (e) {}
-  return null;
+  return list;
 }
 
 function findFromCommonPaths() {
+  const list = [];
   const user = process.env.USERNAME || '';
   const localAppData = process.env.LOCALAPPDATA || '';
   const progFiles = process.env.ProgramFiles || '';
@@ -90,104 +102,121 @@ function findFromCommonPaths() {
 
   const drives = ['C', 'D', 'E', 'F', 'G'];
   const folderNames = [
-    'APP/WorkBuddy',
-    'App/WorkBuddy',
-    'Apps/WorkBuddy',
-    'Software/WorkBuddy',
-    'Softwares/WorkBuddy',
-    'Tools/WorkBuddy',
-    'Applications/WorkBuddy',
-    'Program Files/WorkBuddy',
-    'Program Files (x86)/WorkBuddy',
     'WorkBuddy',
-    'RuanJian/WorkBuddy',
+    'WorkBuddyAI',
+    'APP/WorkBuddy',
+    'APP/WorkBuddyAI',
+    'Programs/WorkBuddy',
+    'Programs/WorkBuddyAI',
   ];
 
-  let list = [
-    path.join(localAppData, 'Programs', 'WorkBuddy', 'resources', 'app.asar'),
-    path.join(progFiles, 'WorkBuddy', 'resources', 'app.asar'),
-    path.join(progFilesx86, 'WorkBuddy', 'resources', 'app.asar'),
-  ];
-
-  for (let d of drives) {
-    list.push(`${d}:/Users/${user}/AppData/Local/Programs/WorkBuddy/resources/app.asar`);
-    for (let f of folderNames) {
-      list.push(`${d}:/${f}/resources/app.asar`);
+  for (let f of ['WorkBuddy', 'WorkBuddyAI']) {
+    const p1 = path.join(localAppData, 'Programs', f, 'resources', 'app.asar');
+    const p2 = path.join(progFiles, f, 'resources', 'app.asar');
+    const p3 = path.join(progFilesx86, f, 'resources', 'app.asar');
+    for (let p of [p1, p2, p3]) {
+      const c = normalizeAsarPath(p);
+      if (c && !list.includes(c)) list.push(c);
     }
   }
 
-  for (let item of list) {
-    const check = normalizeAsarPath(item);
-    if (check) return check;
+  for (let d of drives) {
+    for (let f of ['WorkBuddy', 'WorkBuddyAI']) {
+      const p = `${d}:/Users/${user}/AppData/Local/Programs/${f}/resources/app.asar`;
+      const c = normalizeAsarPath(p);
+      if (c && !list.includes(c)) list.push(c);
+    }
+    for (let fn of folderNames) {
+      const p = `${d}:/${fn}/resources/app.asar`;
+      const c = normalizeAsarPath(p);
+      if (c && !list.includes(c)) list.push(c);
+    }
   }
-  return null;
+
+  return list;
 }
 
 function askUserViaFileDialog() {
   try {
-    console.log('\n🔍 Opening file picker for you to select WorkBuddy.exe or app.asar...');
-    const psCmd = `powershell -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Title = 'Select WorkBuddy.exe or app.asar'; $f.Filter = 'WorkBuddy Executable or ASAR (WorkBuddy.exe;app.asar)|WorkBuddy.exe;app.asar|All Files (*.*)|*.*'; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName }"`;
+    console.log('\n🔍 Opening file picker for you to select WorkBuddy.exe / WorkBuddyAI.exe or app.asar...');
+    const psCmd = `powershell -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Title = 'Select WorkBuddy.exe or app.asar'; $f.Filter = 'WorkBuddy Executable or ASAR (*WorkBuddy*.exe;app.asar)|*WorkBuddy*.exe;app.asar|All Files (*.*)|*.*'; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName }"`;
     const selected = execSync(psCmd, { encoding: 'utf8' }).trim();
     if (selected) {
-      return normalizeAsarPath(selected);
+      const c = normalizeAsarPath(selected);
+      if (c) return [c];
     }
   } catch (e) {}
-  return null;
+  return [];
 }
 
 function main() {
-  let targetAsar = null;
+  let targets = [];
 
   if (process.argv[2]) {
-    targetAsar = normalizeAsarPath(process.argv[2]);
+    const p = normalizeAsarPath(process.argv[2]);
+    if (p) targets.push(p);
   }
-  if (!targetAsar) targetAsar = findFromConfig();
-  if (!targetAsar) targetAsar = findFromRegistry();
-  if (!targetAsar) targetAsar = findFromRunningProcess();
-  if (!targetAsar) targetAsar = findFromShortcuts();
-  if (!targetAsar) targetAsar = findFromCommonPaths();
-  if (!targetAsar) targetAsar = askUserViaFileDialog();
 
-  if (!targetAsar) {
+  if (targets.length === 0) targets.push(...findFromRunningProcess());
+  if (targets.length === 0) targets.push(...findFromShortcuts());
+  if (targets.length === 0) targets.push(...findFromRegistry());
+  if (targets.length === 0) targets.push(...findFromConfig());
+  targets.push(...findFromCommonPaths());
+
+  // 去重
+  targets = Array.from(new Set(targets));
+
+  if (targets.length === 0) {
+    targets.push(...askUserViaFileDialog());
+  }
+
+  if (targets.length === 0) {
     console.error('\n❌ Could not locate WorkBuddy app.asar for uninstallation.');
     process.exit(1);
   }
 
-  console.log('\nFound WorkBuddy app.asar at:', targetAsar);
-
   try {
-    execSync('taskkill /f /im WorkBuddy.exe', { stdio: 'ignore' });
+    execSync('taskkill /f /im WorkBuddy.exe >nul 2>&1', { stdio: 'ignore' });
+    execSync('taskkill /f /im WorkBuddyAI.exe >nul 2>&1', { stdio: 'ignore' });
   } catch (e) {}
 
-  let restoredCount = 0;
+  let totalRestored = 0;
 
-  // 1. Restore app.asar
-  const asarBak = targetAsar + '.wb-skin-bak';
-  if (fs.existsSync(asarBak)) {
-    fs.copyFileSync(asarBak, targetAsar);
-    fs.unlinkSync(asarBak);
-    console.log('✅ Restored original app.asar from backup.');
-    restoredCount++;
-  } else {
-    console.log('ℹ️ app.asar backup not found or already restored.');
+  for (const targetAsar of targets) {
+    console.log('\nFound WorkBuddy target at:', targetAsar);
+    let restoredCount = 0;
+
+    // 1. Restore app.asar
+    const asarBak = targetAsar + '.wb-skin-bak';
+    if (fs.existsSync(asarBak)) {
+      fs.copyFileSync(asarBak, targetAsar);
+      fs.unlinkSync(asarBak);
+      console.log('✅ Restored original app.asar from backup:', asarBak);
+      restoredCount++;
+    } else {
+      console.log('ℹ️ app.asar backup not found or already restored.');
+    }
+
+    // 2. Restore WorkBuddy.exe / WorkBuddyAI.exe
+    const parentDir = path.resolve(path.dirname(targetAsar), '..');
+    for (const exeName of ['WorkBuddyAI.exe', 'WorkBuddy.exe']) {
+      const exePath = path.join(parentDir, exeName);
+      const exeBak = exePath + '.wb-skin-bak';
+      if (fs.existsSync(exeBak)) {
+        fs.copyFileSync(exeBak, exePath);
+        fs.unlinkSync(exeBak);
+        console.log(`✅ Restored original ${exeName} from backup:`, exeBak);
+        restoredCount++;
+      }
+    }
+
+    totalRestored += restoredCount;
   }
 
-  // 2. Restore WorkBuddy.exe
-  const exePath = path.resolve(path.dirname(targetAsar), '..', 'WorkBuddy.exe');
-  const exeBak = exePath + '.wb-skin-bak';
-  if (fs.existsSync(exeBak)) {
-    fs.copyFileSync(exeBak, exePath);
-    fs.unlinkSync(exeBak);
-    console.log('✅ Restored original WorkBuddy.exe from backup.');
-    restoredCount++;
+  if (totalRestored > 0) {
+    console.log('\n🎉 Successfully restored all target WorkBuddy instances to official clean state!');
   } else {
-    console.log('ℹ️ WorkBuddy.exe backup not found or already restored.');
-  }
-
-  if (restoredCount > 0) {
-    console.log('\n🎉 Successfully restored WorkBuddy to official clean state!');
-  } else {
-    console.log('\n⚠️ No backups were found. WorkBuddy may already be in official clean state.');
+    console.log('\n⚠️ No backups were found. WorkBuddy instances may already be in official clean state.');
   }
 }
 

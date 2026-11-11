@@ -86,6 +86,7 @@ namespace WorkBuddyLauncher
                 {
                     Path.Combine(localApp, "workbuddy-updater"),
                     Path.Combine(localApp, "WorkBuddy-updater"),
+                    Path.Combine(localApp, "@genieworkbuddy-desktop-updater"),
                     Path.Combine(appData, "WorkBuddy", "pending-update"),
                     Path.Combine(appData, "WorkBuddy", "Code Cache", "update")
                 };
@@ -105,25 +106,42 @@ namespace WorkBuddyLauncher
         {
             try
             {
+                if (!File.Exists(asarPath)) return false;
+                string bak = asarPath + ".wb-skin-bak";
+                if (!File.Exists(bak)) return true;
+
                 using (FileStream fs = new FileStream(asarPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
-                    int readLen = (int)Math.Min(256 * 1024, fs.Length);
-                    byte[] buffer = new byte[readLen];
-                    fs.Read(buffer, 0, readLen);
+                    byte[] hdr = new byte[16];
+                    if (fs.Read(hdr, 0, 16) < 16) return true;
+                    uint headerSize = BitConverter.ToUInt32(hdr, 12);
+                    if (headerSize == 0 || headerSize > 30 * 1024 * 1024) return true;
 
-                    string headerText = Encoding.UTF8.GetString(buffer);
-                    if (headerText.Contains("wb-skin-style"))
-                    {
-                        return false;
-                    }
+                    byte[] jsonBytes = new byte[headerSize];
+                    if (fs.Read(jsonBytes, 0, (int)headerSize) < headerSize) return true;
+                    string headerJson = Encoding.UTF8.GetString(jsonBytes);
+
+                    int idx = headerJson.IndexOf("\"index.html\":");
+                    if (idx == -1) return true;
+
+                    int searchLen = Math.Min(300, headerJson.Length - idx);
+                    Match m = Regex.Match(headerJson.Substring(idx, searchLen), "\"offset\":\"(\\d+)\"");
+                    if (!m.Success) return true;
+
+                    long offset = long.Parse(m.Groups[1].Value);
+                    long dataStart = 16 + headerSize;
+                    fs.Seek(dataStart + offset, SeekOrigin.Begin);
+
+                    byte[] htmlBuf = new byte[36000];
+                    int readLen = fs.Read(htmlBuf, 0, htmlBuf.Length);
+                    string html = Encoding.UTF8.GetString(htmlBuf, 0, readLen);
+                    return !html.Contains("wb-skin-style");
                 }
             }
             catch
             {
                 return false;
             }
-
-            return true;
         }
 
         static void PerformAutoHeal(string asarPath)
@@ -177,7 +195,7 @@ namespace WorkBuddyLauncher
             {
                 try
                 {
-                    string saved = File.ReadAllText(cfgPath, Encoding.UTF8).Trim();
+                    string saved = File.ReadAllText(cfgPath, Encoding.UTF8).Trim().Trim('\uFEFF', '\"', '\'');
                     if (!string.IsNullOrEmpty(saved) && File.Exists(saved)) return saved;
                 }
                 catch {}
@@ -185,32 +203,41 @@ namespace WorkBuddyLauncher
 
             // 2. 检查启动器同目录与父目录
             string currentDir = AppDomain.CurrentDomain.BaseDirectory;
-            string localWb = Path.Combine(currentDir, "WorkBuddy.exe");
-            if (File.Exists(localWb)) { SaveConfig(cfgPath, localWb); return localWb; }
+            foreach (string name in new string[] { "WorkBuddyAI.exe", "WorkBuddy.exe" })
+            {
+                string localWb = Path.Combine(currentDir, name);
+                if (File.Exists(localWb)) { SaveConfig(cfgPath, localWb); return localWb; }
+            }
 
             string parentDir = Path.GetDirectoryName(currentDir.TrimEnd('\\', '/'));
             if (!string.IsNullOrEmpty(parentDir))
             {
-                string parentWb = Path.Combine(parentDir, "WorkBuddy.exe");
-                if (File.Exists(parentWb)) { SaveConfig(cfgPath, parentWb); return parentWb; }
+                foreach (string name in new string[] { "WorkBuddyAI.exe", "WorkBuddy.exe" })
+                {
+                    string parentWb = Path.Combine(parentDir, name);
+                    if (File.Exists(parentWb)) { SaveConfig(cfgPath, parentWb); return parentWb; }
+                }
             }
 
             // 3. 检查当前运行中的进程
             try
             {
-                Process[] procs = Process.GetProcessesByName("WorkBuddy");
-                foreach (Process p in procs)
+                foreach (string procName in new string[] { "WorkBuddyAI", "WorkBuddy" })
                 {
-                    try
+                    Process[] procs = Process.GetProcessesByName(procName);
+                    foreach (Process p in procs)
                     {
-                        string pPath = p.MainModule.FileName;
-                        if (!string.IsNullOrEmpty(pPath) && File.Exists(pPath))
+                        try
                         {
-                            SaveConfig(cfgPath, pPath);
-                            return pPath;
+                            string pPath = p.MainModule.FileName;
+                            if (!string.IsNullOrEmpty(pPath) && File.Exists(pPath))
+                            {
+                                SaveConfig(cfgPath, pPath);
+                                return pPath;
+                            }
                         }
+                        catch {}
                     }
-                    catch {}
                 }
             }
             catch {}
@@ -218,10 +245,15 @@ namespace WorkBuddyLauncher
             // 4. 检查 Windows 注册表 (极速、全自动、100% 精确)
             string[] regKeys = new string[]
             {
+                @"HKEY_CURRENT_USER\Software\Classes\workbuddyai\shell\open\command",
                 @"HKEY_CURRENT_USER\Software\Classes\workbuddy\shell\open\command",
+                @"HKEY_CURRENT_USER\Software\Classes\Applications\WorkBuddyAI.exe\shell\open\command",
                 @"HKEY_CURRENT_USER\Software\Classes\Applications\WorkBuddy.exe\shell\open\command",
+                @"HKEY_LOCAL_MACHINE\Software\Classes\workbuddyai\shell\open\command",
                 @"HKEY_LOCAL_MACHINE\Software\Classes\workbuddy\shell\open\command",
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths\WorkBuddyAI.exe",
                 @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\App Paths\WorkBuddy.exe",
+                @"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\WorkBuddyAI.exe",
                 @"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths\WorkBuddy.exe"
             };
 
@@ -249,33 +281,42 @@ namespace WorkBuddyLauncher
             string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string pfx86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
 
-            string[] commonTries = new string[]
+            string[] folderPairs = new string[] { "WorkBuddyAI", "WorkBuddy" };
+            foreach (string folder in folderPairs)
             {
-                Path.Combine(localApp, "Programs", "WorkBuddy", "WorkBuddy.exe"),
-                Path.Combine(pf, "WorkBuddy", "WorkBuddy.exe"),
-                Path.Combine(pfx86, "WorkBuddy", "WorkBuddy.exe"),
-                @"D:\Users\" + user + @"\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe",
-                @"C:\Users\" + user + @"\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe"
-            };
-
-            foreach (string ct in commonTries)
-            {
-                if (File.Exists(ct))
+                string exeName = folder + ".exe";
+                string[] commonTries = new string[]
                 {
-                    SaveConfig(cfgPath, ct);
-                    return ct;
+                    Path.Combine(localApp, "Programs", folder, exeName),
+                    Path.Combine(pf, folder, exeName),
+                    Path.Combine(pfx86, folder, exeName),
+                    @"D:\Users\" + user + @"\AppData\Local\Programs\" + folder + @"\" + exeName,
+                    @"C:\Users\" + user + @"\AppData\Local\Programs\" + folder + @"\" + exeName
+                };
+
+                foreach (string ct in commonTries)
+                {
+                    if (File.Exists(ct))
+                    {
+                        SaveConfig(cfgPath, ct);
+                        return ct;
+                    }
                 }
             }
 
             string[] drives = new string[] { "C", "D", "E", "F", "G" };
             foreach (string d in drives)
             {
-                string p1 = d + @":\Users\" + user + @"\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe";
-                if (File.Exists(p1)) { SaveConfig(cfgPath, p1); return p1; }
-                string p2 = d + @":\Programs\WorkBuddy\WorkBuddy.exe";
-                if (File.Exists(p2)) { SaveConfig(cfgPath, p2); return p2; }
-                string p3 = d + @":\WorkBuddy\WorkBuddy.exe";
-                if (File.Exists(p3)) { SaveConfig(cfgPath, p3); return p3; }
+                foreach (string folder in folderPairs)
+                {
+                    string exeName = folder + ".exe";
+                    string p1 = d + @":\Users\" + user + @"\AppData\Local\Programs\" + folder + @"\" + exeName;
+                    if (File.Exists(p1)) { SaveConfig(cfgPath, p1); return p1; }
+                    string p2 = d + @":\Programs\" + folder + @"\" + exeName;
+                    if (File.Exists(p2)) { SaveConfig(cfgPath, p2); return p2; }
+                    string p3 = d + @":\" + folder + @"\" + exeName;
+                    if (File.Exists(p3)) { SaveConfig(cfgPath, p3); return p3; }
+                }
             }
 
             // 6. 若以上均未找到，弹出原生文件选择对话框让用户点选一次并记住
@@ -283,8 +324,8 @@ namespace WorkBuddyLauncher
             {
                 using (OpenFileDialog ofd = new OpenFileDialog())
                 {
-                    ofd.Title = "请选择 WorkBuddy.exe 主程序所在位置";
-                    ofd.Filter = "WorkBuddy 主程序 (WorkBuddy.exe)|WorkBuddy.exe|所有文件 (*.*)|*.*";
+                    ofd.Title = "请选择 WorkBuddy 或 WorkBuddy AI 主程序所在位置";
+                    ofd.Filter = "WorkBuddy 主程序 (*WorkBuddy*.exe)|WorkBuddy.exe;WorkBuddyAI.exe|所有可执行文件 (*.exe)|*.exe";
                     ofd.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
                     if (ofd.ShowDialog() == DialogResult.OK && File.Exists(ofd.FileName))
                     {
@@ -301,9 +342,9 @@ namespace WorkBuddyLauncher
         static string ExtractExePath(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return null;
-            Match m = Regex.Match(raw, "\"([^\"]+WorkBuddy\\.exe)\"", RegexOptions.IgnoreCase);
+            Match m = Regex.Match(raw, "\"([^\"]+WorkBuddy(?:AI)?\\.exe)\"", RegexOptions.IgnoreCase);
             if (m.Success) return m.Groups[1].Value;
-            m = Regex.Match(raw, "([^\\s\"]+WorkBuddy\\.exe)", RegexOptions.IgnoreCase);
+            m = Regex.Match(raw, "([^\\s\"]+WorkBuddy(?:AI)?\\.exe)", RegexOptions.IgnoreCase);
             if (m.Success) return m.Groups[1].Value;
             return raw.Trim('"', ' ');
         }
@@ -312,7 +353,7 @@ namespace WorkBuddyLauncher
         {
             try
             {
-                File.WriteAllText(cfgPath, val, Encoding.UTF8);
+                File.WriteAllText(cfgPath, val, new UTF8Encoding(false));
             }
             catch {}
         }
