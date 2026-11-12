@@ -1,14 +1,10 @@
-(function(){var R=Math.round,M=Math.max,N=Math.min;
+(function(){
   var S='wb_skin_v1',d=document,b,zm=0,lastW=0;
   function $(i){return d.getElementById(i)}
   function load(){try{return JSON.parse(localStorage[S]||'{}')}catch(e){return{}}}
   function save(k,v){var s=load();s[k]=v;localStorage[S]=JSON.stringify(s);}
 
-  function applyZoom(l){
-    zm=M(-4,N(8,l));
-    d.documentElement.style.setProperty('--wb-chat-zoom',(1+zm*0.08).toFixed(2));
-    save('z',zm);
-  }
+  function applyZoom(l){zm=M(-3,N(6,l));var s=(1+zm*0.08).toFixed(2);d.documentElement.style.setProperty('--wb-chat-zoom',s);d.documentElement.style.setProperty('--cb_md_root',(16*s).toFixed(1)+'px');save('z',zm)}
 
   function triggerZoom(dir){
     if(dir==='reset')applyZoom(0);
@@ -153,7 +149,7 @@ function init(){
     b=d.body;if(!b)return setTimeout(init,50);
     var c=load(),op=c.o??35,anim=c.an??1;
     zm=c.z??0;
-    try{if(window.__workbuddyZoomDispatch)window.__workbuddyZoomDispatch('reset')}catch(e){}
+    
     d.documentElement.style.setProperty('--wb-chat-zoom',(1+zm*0.08).toFixed(2));
     b.style.setProperty('--g',op/100);
     b.classList.add('wr');
@@ -162,8 +158,8 @@ function init(){
 
     injectMenuItem();
     applyAvatar();
-    d.addEventListener('click',function(){setTimeout(function(){var R=Math.round,M=Math.max,N=Math.min;injectMenuItem();applyAvatar()},50)});
-    new MutationObserver(function(){var R=Math.round,M=Math.max,N=Math.min;injectMenuItem();applyAvatar()}).observe(b,{childList:true,subtree:true});
+    d.addEventListener('click',function(){setTimeout(function(){injectMenuItem();applyAvatar()},50)});
+    new MutationObserver(function(){injectMenuItem();applyAvatar()}).observe(b,{childList:true,subtree:true});
     setInterval(applyAvatar,500);
 
     window.addEventListener('wheel',function(e){

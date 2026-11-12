@@ -114,11 +114,13 @@ namespace WorkBuddyLauncher
                 {
                     byte[] hdr = new byte[16];
                     if (fs.Read(hdr, 0, 16) < 16) return true;
-                    uint headerSize = BitConverter.ToUInt32(hdr, 12);
-                    if (headerSize == 0 || headerSize > 30 * 1024 * 1024) return true;
+                    // ASAR 标准规范: uint32 @ 4 为 headerSize
+                    uint headerSize = BitConverter.ToUInt32(hdr, 4);
+                    uint jsonSize = BitConverter.ToUInt32(hdr, 12);
+                    if (headerSize == 0 || jsonSize == 0 || headerSize > 30 * 1024 * 1024) return true;
 
-                    byte[] jsonBytes = new byte[headerSize];
-                    if (fs.Read(jsonBytes, 0, (int)headerSize) < headerSize) return true;
+                    byte[] jsonBytes = new byte[jsonSize];
+                    if (fs.Read(jsonBytes, 0, (int)jsonSize) < jsonSize) return true;
                     string headerJson = Encoding.UTF8.GetString(jsonBytes);
 
                     int idx = headerJson.IndexOf("\"index.html\":");
@@ -129,7 +131,8 @@ namespace WorkBuddyLauncher
                     if (!m.Success) return true;
 
                     long offset = long.Parse(m.Groups[1].Value);
-                    long dataStart = 16 + headerSize;
+                    // 标准数据区起点: 8 + headerSize
+                    long dataStart = 8 + (long)headerSize;
                     fs.Seek(dataStart + offset, SeekOrigin.Begin);
 
                     byte[] htmlBuf = new byte[36000];
@@ -138,10 +141,58 @@ namespace WorkBuddyLauncher
                     return !html.Contains("wb-skin-style");
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                LogHeal("NeedsHeal exception: " + ex.Message);
                 return false;
             }
+        }
+
+        static void LogHeal(string msg)
+        {
+            try
+            {
+                string logFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "workbuddy_skin_heal.log");
+                File.AppendAllText(logFile, string.Format("[{0:yyyy-MM-dd HH:mm:ss}] {1}\r\n", DateTime.Now, msg), Encoding.UTF8);
+            }
+            catch {}
+        }
+
+        static string FindNodeExe()
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("where", "node");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                using (Process p = Process.Start(psi))
+                {
+                    string outStr = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(2000);
+                    if (!string.IsNullOrEmpty(outStr))
+                    {
+                        string[] lns = outStr.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (lns.Length > 0 && File.Exists(lns[0].Trim())) return lns[0].Trim();
+                    }
+                }
+            }
+            catch {}
+
+            string[] candidates = new string[]
+            {
+                @"D:\NodeJS\node.exe",
+                @"C:\Program Files\nodejs\node.exe",
+                @"C:\Program Files (x86)\nodejs\node.exe",
+                @"D:\Program Files\nodejs\node.exe",
+                @"E:\NodeJS\node.exe",
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\nodejs\node.exe")
+            };
+            foreach (string c in candidates)
+            {
+                if (File.Exists(c)) return c;
+            }
+            return "node";
         }
 
         static void PerformAutoHeal(string asarPath)
@@ -149,25 +200,44 @@ namespace WorkBuddyLauncher
             try
             {
                 string projDir = FindProjectDir();
-                if (string.IsNullOrEmpty(projDir)) return;
+                if (string.IsNullOrEmpty(projDir))
+                {
+                    LogHeal("AutoHeal failed: project directory not found.");
+                    return;
+                }
 
                 string patchScript = Path.Combine(projDir, "scripts", "apply_patch.js");
-                if (!File.Exists(patchScript)) return;
+                if (!File.Exists(patchScript))
+                {
+                    LogHeal("AutoHeal failed: apply_patch.js not found at " + patchScript);
+                    return;
+                }
+
+                string nodeExe = FindNodeExe();
+                LogHeal("Executing AutoHeal using node: " + nodeExe);
 
                 ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = "node";
+                psi.FileName = nodeExe;
                 psi.Arguments = string.Format("\"{0}\" \"{1}\"", patchScript, asarPath);
                 psi.WorkingDirectory = projDir;
                 psi.CreateNoWindow = true;
                 psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
 
                 using (Process p = Process.Start(psi))
                 {
-                    p.WaitForExit(10000);
+                    string stdout = p.StandardOutput.ReadToEnd();
+                    string stderr = p.StandardError.ReadToEnd();
+                    p.WaitForExit(15000);
+                    LogHeal(string.Format("AutoHeal exited with code {0}. Out: {1} Err: {2}", p.ExitCode, stdout, stderr));
                 }
             }
-            catch {}
+            catch (Exception ex)
+            {
+                LogHeal("PerformAutoHeal exception: " + ex.Message);
+            }
         }
 
         static string FindProjectDir()

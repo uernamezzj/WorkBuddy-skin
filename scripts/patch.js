@@ -1,8 +1,8 @@
 /**
- * WorkBuddy Skin Patch v3.1 (for WorkBuddy / WorkBuddyAI 5.9.x+)
+ * WorkBuddy Skin Patch v4.1 (for WorkBuddy / WorkBuddyAI 5.9.x+)
  * Safe CSS & JS Injection with Automated Electron ASAR Integrity Sync
+ * 100% PURE NODE.JS (ZERO NPM DEPENDENCIES - NO 'asar' PACKAGE REQUIRED!)
  */
-const asar = require('asar');
 const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
@@ -40,6 +40,45 @@ function minifyJs(code) {
     .replace(/\s*([;=+\-*,{}():<>?!|&~^%])\s*/g, '$1')
     .replace(/;}/g, '}')
     .trim();
+}
+
+function getAsarHeader(buf) {
+  const headerSizeField = buf.readUInt32LE(4);
+  const stringSize = buf.readUInt32LE(12);
+  const headerJson = buf.slice(16, 16 + stringSize).toString('utf8');
+  return {
+    headerSizeField,
+    stringSize,
+    dataStart: 8 + headerSizeField,
+    header: JSON.parse(headerJson)
+  };
+}
+
+function getAsarFileInfo(buf, innerPath) {
+  const { headerSizeField, dataStart, header } = getAsarHeader(buf);
+  const parts = innerPath.replace(/^[/\\]+/, '').split(/[/\\\\]+/);
+  let cur = header.files;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!cur[parts[i]] || !cur[parts[i]].files) {
+      throw new Error(`Directory '${parts[i]}' not found in ASAR: ${innerPath}`);
+    }
+    cur = cur[parts[i]].files;
+  }
+  const fileNode = cur[parts[parts.length - 1]];
+  if (!fileNode) {
+    throw new Error(`File '${parts[parts.length - 1]}' not found in ASAR: ${innerPath}`);
+  }
+  const fileOffset = dataStart + parseInt(fileNode.offset, 10);
+  const content = buf.slice(fileOffset, fileOffset + fileNode.size);
+  return {
+    stat: fileNode,
+    size: fileNode.size,
+    offset: fileNode.offset,
+    fileOffset: fileOffset,
+    dataStart: dataStart,
+    hash: fileNode.integrity ? fileNode.integrity.hash : null,
+    content: content
+  };
 }
 
 function getAsarHeaderHash(buf) {
@@ -84,19 +123,16 @@ async function main() {
   const skinJs = minifyJs(fs.readFileSync(JS_FILE, 'utf8'));
   log(`skin.css: ${Buffer.byteLength(skinCss, 'utf8')} bytes, skin.js: ${Buffer.byteLength(skinJs, 'utf8')} bytes`);
 
-  // ── 3. Get original HTML info via asar API ──
-  const stat = asar.statFile(ASAR_PATH, 'renderer/index.html');
-  const maxSize = stat.size;
-  const oldHash = stat.integrity.hash;
+  // ── 3. Get original HTML info via pure-JS asar reader ──
+  const fileInfo = getAsarFileInfo(asarBuf, 'renderer/index.html');
+  const maxSize = fileInfo.size;
+  const oldHash = fileInfo.hash;
+  const fileOffset = fileInfo.fileOffset;
+  const dataStart = fileInfo.dataStart;
   log(`Original index.html hash: ${oldHash.substring(0, 16)}..., size limit: ${maxSize} bytes`);
 
-  // ── 4. Find HTML data offset in ASAR ──
-  const headerSizeField = asarBuf.readUInt32LE(4);
-  const dataStart = 8 + headerSizeField;
-  const fileOffset = dataStart + parseInt(stat.offset, 10);
-
-  // ── 5. Read & safely compress original HTML ──
-  let html = asar.extractFile(ASAR_PATH, 'renderer/index.html').toString('utf8');
+  // ── 4. Read & safely compress original HTML ──
+  let html = fileInfo.content.toString('utf8');
 
   // ONLY minify <style> blocks (safe, saves ~8.5KB)
   html = html.replace(/<style>([\s\S]*?)<\/style>/gi, (m, code) => `<style>${minifyCss(code)}</style>`);
@@ -107,7 +143,7 @@ async function main() {
   // Safely collapse inter-tag whitespace (pure HTML gaps, leaves script contents intact)
   html = html.replace(/>\s+</g, '><');
 
-  // ── 6. Inject CSS into <head> and JS before </body> ──
+  // ── 5. Inject CSS into <head> and JS before </body> ──
   if (!html.includes('</head>') || !html.includes('</body>')) {
     throw new Error('Could not find </head> or </body> in renderer/index.html');
   }
@@ -121,7 +157,7 @@ async function main() {
     throw new Error(`Injected HTML exceeds max byte size limit (${currentByteLength} > ${maxSize})`);
   }
 
-  // ── 7. Pad with trailing spaces to match exact maxSize byte length ──
+  // ── 6. Pad with trailing spaces to match exact maxSize byte length ──
   const paddingBytes = maxSize - currentByteLength;
   html += ' '.repeat(paddingBytes);
   const htmlBuf = Buffer.from(html, 'utf8');
@@ -130,14 +166,14 @@ async function main() {
     throw new Error(`Buffer byte length mismatch: ${htmlBuf.length} vs ${maxSize}`);
   }
 
-  // ── 8. Calculate new HTML SHA256 ──
+  // ── 7. Calculate new HTML SHA256 ──
   const newHash = crypto.createHash('sha256').update(htmlBuf).digest('hex');
   log(`New HTML SHA256: ${newHash.substring(0, 16)}...`);
 
-  // ── 9. Overwrite HTML binary data in ASAR buffer ──
+  // ── 8. Overwrite HTML binary data in ASAR buffer ──
   htmlBuf.copy(asarBuf, fileOffset);
 
-  // ── 10. Replace old hash with new hash in header JSON ──
+  // ── 9. Replace old hash with new hash in header JSON ──
   const oldHashBuf = Buffer.from(oldHash, 'utf8');
   const newHashBuf = Buffer.from(newHash, 'utf8');
 
@@ -154,24 +190,23 @@ async function main() {
   }
   log(`Updated ${replacedCount} hash occurrence(s) in header`);
 
-  // ── 11. Save updated app.asar ──
+  // ── 10. Save updated app.asar ──
   fs.writeFileSync(ASAR_PATH, asarBuf);
   log('Successfully written updated app.asar to disk.');
 
-  // ── 12. Verification of ASAR ──
-  asar.uncacheAll();
-  const vStat = asar.statFile(ASAR_PATH, 'renderer/index.html');
-  const vHtml = asar.extractFile(ASAR_PATH, 'renderer/index.html').toString('utf8');
-  const vBuf = Buffer.from(vHtml, 'utf8');
-  const vHash = crypto.createHash('sha256').update(vBuf).digest('hex');
+  // ── 11. Verification of ASAR via pure-JS reader ──
+  const verifyBuf = fs.readFileSync(ASAR_PATH);
+  const vInfo = getAsarFileInfo(verifyBuf, 'renderer/index.html');
+  const vHtml = vInfo.content.toString('utf8');
+  const vHash = crypto.createHash('sha256').update(vInfo.content).digest('hex');
 
-  log(`Verification Hash: ${vHash.substring(0, 16)}... vs ASAR Header: ${vStat.integrity.hash.substring(0, 16)}...`);
+  log(`Verification Hash: ${vHash.substring(0, 16)}... vs ASAR Header: ${vInfo.hash.substring(0, 16)}...`);
 
-  if (vHash !== vStat.integrity.hash || !vHtml.includes('wb-skin-style') || !vHtml.includes('wb-skin-script')) {
+  if (vHash !== vInfo.hash || !vHtml.includes('wb-skin-style') || !vHtml.includes('wb-skin-script')) {
     throw new Error('Verification check failed! Hash mismatch or scripts missing.');
   }
 
-  // ── 13. Synchronize Electron ASAR Integrity in Target Executable ──
+  // ── 12. Synchronize Electron ASAR Integrity in Target Executable ──
   const newHeaderHash = getAsarHeaderHash(asarBuf);
   log(`Patched ASAR header SHA256: ${newHeaderHash}`);
 

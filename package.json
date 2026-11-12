@@ -1,21 +1,22 @@
 {
   "name": "workbuddy-skin",
-  "version": "2.0.0",
-  "description": "WorkBuddy Custom Skin System with Hot Reload",
-  "main": "server.js",
+  "version": "4.1.0",
+  "description": "WorkBuddy 官方客户端无缝换肤与高保真透明磨砂美化引擎 (零 npm 依赖原生版)",
+  "main": "scripts/apply_patch.js",
   "scripts": {
-    "start": "node server.js",
-    "install-deps": "npm install"
+    "start": "node scripts/apply_patch.js",
+    "patch": "node scripts/apply_patch.js",
+    "uninstall": "node scripts/uninstall_patch.js"
   },
-  "dependencies": {
-    "asar": "^3.2.0",
-    "ws": "^8.21.1"
-  },
+  "dependencies": {},
+  "devDependencies": {},
   "keywords": [
     "workbuddy",
     "skin",
     "theme",
-    "hot-reload"
+    "transparent",
+    "electron-patch"
   ],
+  "author": "",
   "license": "MIT"
 }
