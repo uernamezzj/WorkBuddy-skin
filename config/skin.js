@@ -2,7 +2,7 @@
   var S='wb_skin_v1',d=document,b,zm=0,lastW=0;
   function $(i){return d.getElementById(i)}
   function load(){try{return JSON.parse(localStorage[S]||'{}')}catch(e){return{}}}
-  function save(k,v){var s=load();s[k]=v;localStorage[S]=JSON.stringify(s))}
+  function save(k,v){var s=load();s[k]=v;localStorage[S]=JSON.stringify(s);}
 
   function applyZoom(l){
     zm=M(-4,N(8,l));
@@ -148,7 +148,7 @@
     $('wg_reset').onclick=function(){delete localStorage[S];location.reload()};
   }
 
-  }catch(e){}return''}
+  
 function init(){
     b=d.body;if(!b)return setTimeout(init,50);
     var c=load(),op=c.o??35,anim=c.an??1;
