@@ -143,12 +143,13 @@
       var f=e.target.files[0];if(!f)return;
       showCropper(f,function(dataUrl){applyBg(dataUrl);save('bg',dataUrl);$('wg_bc').style.display=''});
     };
-    $('wg_bc').onclick=function(){applyBg('');save('bg','');$('wg_bp').value='';$('wg_bc').style.display='none'};
+    $('wg_bc').onclick=function(){applyBg('');save('bg','none');$('wg_bp').value='';$('wg_bc').style.display='none'};
     $('wg_an').onchange=function(){b.classList.toggle('wb-anim',this.checked);save('an',this.checked?1:0)};
     $('wg_reset').onclick=function(){delete localStorage[S];location.reload()};
   }
 
-  function init(){
+  }catch(e){}return''}
+function init(){
     b=d.body;if(!b)return setTimeout(init,50);
     var c=load(),op=c.o??35,anim=c.an??1;
     zm=c.z??0;
@@ -157,7 +158,7 @@
     b.style.setProperty('--g',op/100);
     b.classList.add('wr');
     if(anim)b.classList.add('wb-anim');
-    if(c.bg)applyBg(c.bg);
+    var bg=c.bg==='none'?'':(c.bg||'../../wallpaper.webp');if(bg)applyBg(bg);
 
     injectMenuItem();
     applyAvatar();
