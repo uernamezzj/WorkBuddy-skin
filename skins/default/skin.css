@@ -1,0 +1,352 @@
+:root {
+  --g: .35;
+  --b: 0;
+  --wb-font-scale: 1;
+  --wb-md-root: calc(16px * var(--wb-font-scale, 1)) !important;
+  --wb-sidebar-bg: transparent !important;
+  --cb-sidebar-bg: transparent !important;
+  --wb-bg-primary: transparent !important;
+}
+
+html,
+body,
+#root {
+  background: transparent !important;
+  width: 100% !important;
+  height: 100% !important;
+  overflow: hidden !important;
+}
+
+:is([class*="teams-"], .conversation-page-chrome, .conversation-shell, .claw-workspace) {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  zoom: 1 !important;
+  transform: none !important;
+}
+
+#__wbs_bg {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  object-fit: cover !important;
+  object-position: center !important;
+  z-index: -999 !important;
+  pointer-events: none !important;
+  filter: blur(var(--b, 0)) !important;
+  transform: scale(1.05) !important;
+}
+
+body.wb-hasbg::before {
+  content: "" !important;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  background: rgba(15, 15, 24, var(--g, .35)) !important;
+  z-index: -998 !important;
+  pointer-events: none !important;
+}
+
+body:not(.dark).wb-hasbg::before {
+  background: rgba(255, 255, 255, var(--g, .35)) !important;
+}
+
+body.wb-anim #__wbs_bg,
+body.wb-anim::before,
+body.wb-anim :is(.conversation-sidebar, .conversation-list, [data-view-id="sidebar"], [data-view-id="detail-panel"]) {
+  transition: background-color .2s ease, filter .2s ease, backdrop-filter .2s ease !important;
+}
+
+:is(
+  html,
+  body,
+  #root,
+  [class*="teams-"],
+  [class*="wb-home-"],
+  [class*="conversation-"]:not(.conversation-sidebar):not(.conversation-list),
+  [class*="cr-message-list"],
+  [data-view-id="main-content"],
+  .claw-workspace,
+  [class*="detail-"],
+  [class*="sidebar-next-"],
+  .conversation-section-label,
+  .conversation-list-content,
+  .conversation-list-header,
+  .conversation-list-topbar,
+  .workbuddy-topbar
+) {
+  background: transparent !important;
+}
+
+/* 侧边栏全高与纵向滚动修复 (WorkBuddy 5.11.x) */
+:is([data-view-id="sidebar"], .layout-window-frame__nav):not(.is-hidden):not(.is-drawer) {
+  position: absolute !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+:is([data-view-id="sidebar"], .layout-window-frame__nav):not(.is-hidden):not(.is-drawer):not(.is-drawer-open):not(.is-collapsed):not([data-layout-mode="collapsed"]) {
+  z-index: 100 !important;
+}
+
+:is(.conversation-sidebar, .conversation-list) {
+  height: 100% !important;
+  min-height: 0 !important;
+  flex: 1 1 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  min-width: 0 !important;
+  position: relative !important;
+}
+
+.conversation-list-content {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  scrollbar-width: thin !important;
+  scrollbar-color: rgba(255, 255, 255, .2) transparent !important;
+}
+
+/* 毛玻璃与半透明遮罩 */
+:where(html body) :is(.conversation-sidebar, .conversation-list, [data-view-id="sidebar"], .sidebar-next-main-header, [data-view-id="detail-panel"]) {
+  backdrop-filter: blur(var(--b, 0)) !important;
+  -webkit-backdrop-filter: blur(var(--b, 0)) !important;
+}
+
+:where(body.wb-hasbg) :is(.conversation-sidebar, .conversation-list, [data-view-id="sidebar"], .sidebar-next-main-header) {
+  background: rgba(18, 18, 28, calc(var(--g) * .75 + .15)) !important;
+}
+
+:where(body:not(.dark).wb-hasbg) :is(.conversation-sidebar, .conversation-list, [data-view-id="sidebar"], .sidebar-next-main-header) {
+  background: rgba(255, 255, 255, calc(var(--g) * .75 + .15)) !important;
+}
+
+/* 收起侧边栏时清理宽高与背景残影，杜绝 245px 幽灵遮罩 */
+html body :is([data-view-id="sidebar"], .layout-window-frame__nav):is(.is-collapsed, [data-layout-mode="collapsed"]) {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  pointer-events: none !important;
+}
+
+html body :is([data-view-id="sidebar"], .layout-window-frame__nav):is(.is-collapsed, [data-layout-mode="collapsed"]) :is(.conversation-sidebar, .conversation-list) {
+  min-width: 0 !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  pointer-events: none !important;
+}
+
+body.wb-hasbg [data-view-id="detail-panel"] {
+  background: rgba(18, 18, 28, calc(var(--g) * .6 + .1)) !important;
+}
+
+body:not(.dark).wb-hasbg [data-view-id="detail-panel"] {
+  background: rgba(255, 255, 255, calc(var(--g) * .6 + .1)) !important;
+}
+
+._sash_11lon_38 {
+  z-index: 20 !important;
+}
+
+.conversation-agent-card [class*="header"] {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  overflow: hidden !important;
+}
+
+.conversation-agent-card [class*="title"] {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+.conversation-agent-card [class*="time"] {
+  flex-shrink: 0 !important;
+  margin-left: 6px !important;
+  white-space: nowrap !important;
+}
+
+:is(.conversation-timeline, .conversation-input-area, [class*="teams-"], .claw-workspace, .wb-home-route)
+  :is(p, li, pre, code, blockquote, td, textarea, .markdown-body, [class*="text"]) {
+  font-size: calc(14px * var(--wb-font-scale, 1)) !important;
+  line-height: 1.6 !important;
+}
+
+.modal-mask,
+.dialog-mask,
+.settings-modal,
+.t-popup,
+.t-dropdown {
+  backdrop-filter: none !important;
+}
+
+:is(.user-menu-trigger-avatar-img, .user-menu-trigger img, .account-panel__avatar img, img[alt="user avatar"]) {
+  border-radius: 50% !important;
+  object-fit: cover !important;
+}
+
+/* 皮肤面板与裁剪器 UI */
+#__zt {
+  position: fixed;
+  top: 45%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #0f0f19f0;
+  color: #fff;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  z-index: 9e8;
+  pointer-events: none;
+  transition: opacity .15s;
+  border: 1px solid #fff3;
+}
+
+#__wbs {
+  cursor: pointer;
+  margin: 2px 0;
+}
+
+.__p {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483640;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.__po {
+  position: absolute;
+  inset: 0;
+  background: #0009;
+}
+
+.__pb {
+  position: relative;
+  width: 310px;
+  max-width: 92vw;
+  background: #fff;
+  border-radius: 14px;
+  box-shadow: 0 8px 30px #0008;
+  padding: 16px;
+  font-size: 13px;
+  color: #1e293b;
+}
+
+body.dark .__pb {
+  background: #1c1c26fa;
+  color: #f1f5f9;
+  border: 1px solid #fff2;
+}
+
+.__ph {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.__hr {
+  margin: 8px 0;
+  border: 0;
+  border-top: 1px solid #0001;
+}
+
+body.dark .__hr {
+  border-top-color: #fff2;
+}
+
+.__row {
+  margin-top: 6px;
+}
+
+.__row input {
+  width: 100%;
+}
+
+.__row-header {
+  display: flex;
+  justify-content: space-between;
+  color: #64748b;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+body.dark .__row-header {
+  color: #94a3b8;
+}
+
+.__btn {
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  font-weight: 500;
+}
+
+.__btn_p {
+  background: #3b82f6;
+  color: #fff;
+}
+
+.__btn_d {
+  background: #0001;
+  color: inherit;
+}
+
+body.dark .__btn_d {
+  background: #fff2;
+}
+
+.__btn_r {
+  background: #ef44441a;
+  color: #ef4444;
+}
+
+.__carea {
+  position: relative;
+  margin: 0 auto;
+  overflow: hidden;
+  user-select: none;
+  background: #05050a;
+  border-radius: 8px;
+}
+
+.__carea img {
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+
+#__wbc_b {
+  position: absolute;
+  cursor: move;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 9999px #0009;
+  border: 2px solid #38bdf8;
+}
+
+.__cgrid {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px #fff3;
+}

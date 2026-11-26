@@ -1,62 +1,42 @@
 @echo off
-chcp 936 >nul 2>&1
-title WorkBuddy 换肤卸载还原器
+chcp 936 >nul
+setlocal EnableExtensions
 
-rem 解除网络下载解压后的文件锁定
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath '%~dp0' -Recurse | Unblock-File -ErrorAction SilentlyContinue" >nul 2>&1
+set "REPO_DIR=%~dp0"
+if "%REPO_DIR:~-1%"=="\" set "REPO_DIR=%REPO_DIR:~0,-1%"
 
-rem 智能检测 Node.js 运行环境
-set "NODE_BIN="
-where node >nul 2>&1
-if %ERRORLEVEL% EQU 0 set "NODE_BIN=node"
-
-if not defined NODE_BIN for %%P in (
-    "D:\NodeJS\node.exe"
-    "C:\Program Files\nodejs\node.exe"
-    "C:\Program Files (x86)\nodejs\node.exe"
-    "D:\Program Files\nodejs\node.exe"
-    "E:\NodeJS\node.exe"
-    "%LOCALAPPDATA%\Programs\nodejs\node.exe"
-    "%APPDATA%\npm\node.exe"
-) do (
-    if not defined NODE_BIN if exist "%%~P" set "NODE_BIN=%%~P"
+set "SILENT=0"
+for %%A in (%*) do (
+    if /i "%%~A"=="--silent" set "SILENT=1"
 )
 
-cls
-echo ========================================================
-echo   WorkBuddy 皮肤一键卸载还原程序
-echo   将 app.asar 与可执行文件还原为官方纯净版
-echo ========================================================
-echo.
-
-if not defined NODE_BIN (
-    echo [错误] 本机未检测到 Node.js 运行环境！
-    echo.
-    echo 还原脚本需要 Node.js 支持。
-    echo 请前往官网 https://nodejs.org 下载并安装 Node.js 后重试。
-    echo.
-    pause
-    exit /b 1
+set "CDP_PORT=9342"
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "try{(Get-Content -LiteralPath '%REPO_DIR%\config.json' -Raw | ConvertFrom-Json).port}catch{}"`) do (
+    if not "%%P"=="" set "CDP_PORT=%%P"
 )
 
-echo 正在检查并关闭运行中的 WorkBuddy 进程...
-taskkill /f /im WorkBuddy.exe >nul 2>&1
-taskkill /f /im WorkBuddyAI.exe >nul 2>&1
-timeout /t 1 /nobreak >nul 2>&1
-
-"%NODE_BIN%" "%~dp0scripts\uninstall_patch.js" %*
-if %ERRORLEVEL% NEQ 0 (
-    echo.
-    echo [错误] 卸载还原失败，请检查上方报错提示信息。
-    echo.
-    pause
-    exit /b 1
+set "NODE_EXE="
+for /f "usebackq delims=" %%I in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO_DIR%\scripts\find-node.ps1" -Quiet`) do (
+    if not defined NODE_EXE set "NODE_EXE=%%I"
 )
 
+echo [1/4] 停止后台 CDP 守护进程...
+if defined NODE_EXE (
+    "%NODE_EXE%" "%REPO_DIR%\src\cdp-daemon.mjs" --stop --port "%CDP_PORT%"
+)
+
+echo [2/4] 实时还原正在运行窗口的官方原版外观...
+if defined NODE_EXE (
+    "%NODE_EXE%" "%REPO_DIR%\src\cdp-daemon.mjs" --revert --port "%CDP_PORT%"
+)
+
+echo [3/4] 移除登录自启注册表项...
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "WorkBuddyCDPSkin" /f >nul 2>&1
+
+echo [4/4] 清理用户环境变量 WORKBUDDY_REMOTE_DEBUGGING_PORT...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO_DIR%\scripts\env-setup.ps1" -Action Remove
+
 echo.
-echo ========================================================
-echo [成功] WorkBuddy 已完全恢复为官方原装纯净状态。
-echo ========================================================
-echo.
-pause
+echo [完成] 已关闭 CDP 换肤模式并还原为原版界面（未删除本地项目文件）。
+if "%SILENT%"=="0" pause
 exit /b 0

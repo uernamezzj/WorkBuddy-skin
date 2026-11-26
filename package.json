@@ -1,22 +1,26 @@
 {
   "name": "workbuddy-skin",
-  "version": "4.1.0",
-  "description": "WorkBuddy 官方客户端无缝换肤与高保真透明磨砂美化引擎 (零 npm 依赖原生版)",
-  "main": "scripts/apply_patch.js",
+  "version": "5.0.0",
+  "description": "Zero-dependency, non-invasive WorkBuddy 5.11.x+ theme & skin injector via Chrome DevTools Protocol (CDP) for Windows & macOS. Never modifies app.asar.",
+  "type": "module",
+  "main": "src/cdp-daemon.mjs",
   "scripts": {
-    "start": "node scripts/apply_patch.js",
-    "patch": "node scripts/apply_patch.js",
-    "uninstall": "node scripts/uninstall_patch.js"
+    "start": "node src/cdp-daemon.mjs --watch",
+    "once": "node src/cdp-daemon.mjs --once",
+    "revert": "node src/cdp-daemon.mjs --revert",
+    "status": "node src/cdp-daemon.mjs --status",
+    "stop": "node src/cdp-daemon.mjs --stop"
   },
-  "dependencies": {},
-  "devDependencies": {},
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "keywords": [
     "workbuddy",
-    "skin",
+    "cdp",
     "theme",
-    "transparent",
-    "electron-patch"
+    "skin",
+    "electron",
+    "devtools"
   ],
-  "author": "",
   "license": "MIT"
 }

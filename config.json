@@ -1,0 +1,5 @@
+{
+  "port": 9342,
+  "skin": "default",
+  "pollIntervalMs": 2000
+}

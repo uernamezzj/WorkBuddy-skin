@@ -1,8 +1,9 @@
 * text=auto eol=lf
 *.bat -text
 *.cmd -text
+*.sh text eol=lf
+*.command text eol=lf
 *.png binary
 *.jpg binary
 *.ico binary
 *.webp binary
-*.exe binary

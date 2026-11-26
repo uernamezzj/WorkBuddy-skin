@@ -1,35 +1,10 @@
-# Dependencies
+# Dependencies & build artifacts
 node_modules/
-package-lock.json.bak
+dist/
+*.zip
 
-# Temp & extracted assets
-temp_extract/
+# Logs & OS files
 *.log
-*.tmp
-*.bak
-*.wb-skin-bak
-
-# Temporary debug / research scripts in scripts/
-scripts/check_*
-scripts/find_*
-scripts/inspect_*
-scripts/test_*
-scripts/verify_*
-scripts/analyze_*
-scripts/read_*
-scripts/search_*
-scripts/show_*
-scripts/gen_*
-scripts/compare_*
-scripts/debug_*
-scripts/peek_*
-scripts/run_app.js
-scripts/start_workbuddy.js
-
-# OS / Editor files
 .DS_Store
 Thumbs.db
-.vscode/
-.idea/
-
-workbuddy_location.cfg
+desktop.ini

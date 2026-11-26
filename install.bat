@@ -1,64 +1,81 @@
 @echo off
-chcp 936 >nul 2>&1
-title WorkBuddy 换肤一键安装器
+chcp 936 >nul
+setlocal EnableExtensions
 
-rem 解除网络下载解压后的文件锁定
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath '%~dp0' -Recurse | Unblock-File -ErrorAction SilentlyContinue" >nul 2>&1
+set "REPO_DIR=%~dp0"
+if "%REPO_DIR:~-1%"=="\" set "REPO_DIR=%REPO_DIR:~0,-1%"
 
-rem 智能检测 Node.js 运行环境
-set "NODE_BIN="
-where node >nul 2>&1
-if %ERRORLEVEL% EQU 0 set "NODE_BIN=node"
-
-if not defined NODE_BIN for %%P in (
-    "D:\NodeJS\node.exe"
-    "C:\Program Files\nodejs\node.exe"
-    "C:\Program Files (x86)\nodejs\node.exe"
-    "D:\Program Files\nodejs\node.exe"
-    "E:\NodeJS\node.exe"
-    "%LOCALAPPDATA%\Programs\nodejs\node.exe"
-    "%APPDATA%\npm\node.exe"
-) do (
-    if not defined NODE_BIN if exist "%%~P" set "NODE_BIN=%%~P"
+set "SILENT=0"
+set "DO_RESTART=0"
+for %%A in (%*) do (
+    if /i "%%~A"=="--silent" set "SILENT=1"
+    if /i "%%~A"=="--restart" set "DO_RESTART=1"
 )
 
-cls
-echo ========================================================
-echo   WorkBuddy 皮肤一键安装注入程序
-echo   零依赖原生版 (无需安装任何 npm 依赖，开箱即用)
-echo ========================================================
-echo.
+set "CDP_PORT=9342"
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "try{(Get-Content -LiteralPath '%REPO_DIR%\config.json' -Raw | ConvertFrom-Json).port}catch{}"`) do (
+    if not "%%P"=="" set "CDP_PORT=%%P"
+)
 
-if not defined NODE_BIN (
-    echo [错误] 本机未检测到 Node.js 运行环境！
-    echo.
-    echo 补丁注入引擎需要 Node.js 支持。
-    echo 请前往官网 https://nodejs.org 下载并安装 Node.js 后重试。
-    echo.
-    pause
+set "NODE_EXE="
+for /f "usebackq delims=" %%I in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO_DIR%\scripts\find-node.ps1" -Quiet`) do (
+    if not defined NODE_EXE set "NODE_EXE=%%I"
+)
+
+if not defined NODE_EXE (
+    echo [WorkBuddy CDP Skin] 未检测到 Node.js 22+ 运行时。
+    echo 请先安装 Node.js 22+，或确认已安装新版 WorkBuddy 5.11.x+（自带内置 Node 22）。
+    if "%SILENT%"=="0" pause
     exit /b 1
 )
 
-echo 正在检查并关闭运行中的 WorkBuddy 进程...
-taskkill /f /im WorkBuddy.exe >nul 2>&1
-taskkill /f /im WorkBuddyAI.exe >nul 2>&1
-timeout /t 1 /nobreak >nul 2>&1
-
-echo 正在注入皮肤补丁与校准完整性哈希...
-"%NODE_BIN%" "%~dp0scripts\apply_patch.js" %*
-if %ERRORLEVEL% NEQ 0 (
-    echo.
-    echo [错误] 补丁注入失败，请检查上方日志报错。
-    echo.
-    pause
+echo [1/4] 检测到可用 Node 22: "%NODE_EXE%"
+echo [2/4] 设置用户环境变量 WORKBUDDY_REMOTE_DEBUGGING_PORT=%CDP_PORT% ...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO_DIR%\scripts\env-setup.ps1" -Action Set -Port "%CDP_PORT%"
+if errorlevel 1 (
+    echo [错误] 写入环境变量失败。
+    if "%SILENT%"=="0" pause
     exit /b 1
 )
 
+echo [3/4] 注册登录静默自启守护进程（零控制台黑框）...
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "WorkBuddyCDPSkin" /t REG_SZ /d "wscript.exe //B \"%REPO_DIR%\scripts\run-hidden.vbs\"" /f >nul
+if errorlevel 1 (
+    echo [错误] 注册开机自启失败。
+    if "%SILENT%"=="0" pause
+    exit /b 1
+)
+
+echo [4/4] 启动后台 CDP 自动换肤守护进程...
+"%NODE_EXE%" "%REPO_DIR%\src\cdp-daemon.mjs" --stop --port "%CDP_PORT%" >nul 2>&1
+wscript.exe //B "%REPO_DIR%\scripts\run-hidden.vbs"
+ping -n 3 127.0.0.1 >nul
+
 echo.
-echo ========================================================
-echo [成功] WorkBuddy 皮肤已注入成功！
-echo 您可以运行 WorkBuddy-Launcher.exe 或官方快捷方式启动体验。
-echo ========================================================
+echo [状态检查]
+"%NODE_EXE%" "%REPO_DIR%\src\cdp-daemon.mjs" --status --port "%CDP_PORT%"
+
+if "%DO_RESTART%"=="1" (
+    set "WB_EXE="
+    for /f "usebackq delims=" %%W in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO_DIR%\scripts\find-workbuddy.ps1"`) do (
+        if not defined WB_EXE set "WB_EXE=%%W"
+    )
+    if defined WB_EXE (
+        echo.
+        echo [重启 WorkBuddy] 正在以 CDP 模式重启主程序...
+        taskkill /f /im WorkBuddy.exe /t >nul 2>&1
+        ping -n 3 127.0.0.1 >nul
+        set "WORKBUDDY_REMOTE_DEBUGGING_PORT=%CDP_PORT%"
+        start "" "%WB_EXE%"
+    )
+)
+
 echo.
-pause
+echo ========================================================================
+echo 安装完成！后续直接点击桌面 WorkBuddy 官方图标即可无感自动换肤：
+echo   - 不会修改 app.asar 与 WorkBuddy.exe，官方更新后依然有效
+echo   - 快捷键 Ctrl+Shift+S 可随时打开皮肤与壁纸裁剪设置面板
+echo   - 若当前已打开的 WorkBuddy 在安装前启动，请关闭重开或运行 launch.bat
+echo ========================================================================
+if "%SILENT%"=="0" pause
 exit /b 0
