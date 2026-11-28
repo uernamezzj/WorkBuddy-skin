@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LABEL="com.workbuddy.cdp-skin"
 PLIST_PATH="$HOME/Library/LaunchAgents/$LABEL.plist"
+CDP_PORT=9342
 
 SILENT=0
 for arg in "$@"; do
@@ -13,14 +14,31 @@ for arg in "$@"; do
     esac
 done
 
-NODE_EXE="$("$REPO_DIR/scripts/mac-find-node.sh" 2>/dev/null || true)"
-CDP_PORT=9342
-if [ -n "$NODE_EXE" ]; then
-    CDP_PORT="$("$NODE_EXE" -e "const fs=require('fs');try{const c=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));console.log(c.port||9342)}catch{console.log(9342)}" "$REPO_DIR/config.json" 2>/dev/null || echo 9342)"
-fi
-case "$CDP_PORT" in
-    ''|*[!0-9]*) CDP_PORT=9342 ;;
-esac
+is_node22() {
+    local exe="$1"
+    [ -n "$exe" ] && [ -x "$exe" ] || return 1
+    local ok
+    ok="$("$exe" -p "parseInt(process.versions.node, 10) >= 22 ? '1' : '0'" 2>/dev/null || true)"
+    [ "$ok" = "1" ]
+}
+
+find_node22() {
+    for cand in "$(command -v node 2>/dev/null || true)" "/opt/homebrew/bin/node" "/usr/local/bin/node" "$HOME/.volta/bin/node"; do
+        if is_node22 "$cand"; then printf '%s\n' "$cand"; return 0; fi
+    done
+    local wb_root="$HOME/.workbuddy/binaries/node/versions"
+    if [ -d "$wb_root" ]; then
+        while IFS= read -r dir; do
+            [ -n "$dir" ] || continue
+            for sub in "$dir/bin/node" "$dir/node"; do
+                if is_node22 "$sub"; then printf '%s\n' "$sub"; return 0; fi
+            done
+        done < <(ls -1d "$wb_root"/* 2>/dev/null | sort -r)
+    fi
+    return 1
+}
+
+NODE_EXE="$(find_node22 || true)"
 
 echo "[1/4] 卸载登录自启 LaunchAgent..."
 UID_NUM="$(id -u)"
@@ -39,11 +57,11 @@ if [ -n "$NODE_EXE" ]; then
     "$NODE_EXE" "$REPO_DIR/src/cdp-daemon.mjs" --revert --port "$CDP_PORT" || true
 fi
 
-echo "[4/4] 清理 macOS GUI 环境变量 WORKBUDDY_REMOTE_DEBUGGING_PORT..."
+echo "[4/4] 清理 macOS GUI 环境变量..."
 /bin/launchctl unsetenv WORKBUDDY_REMOTE_DEBUGGING_PORT 2>/dev/null || true
 
 echo ""
-echo "[完成] 已关闭 CDP 换肤模式并还原为原版界面（未删除本地项目文件）。"
+echo "[完成] 已关闭换肤并实时恢复官方原版界面（未删除本地文件）。"
 if [ "$SILENT" -eq 0 ]; then
     read -r -p "按回车键关闭窗口..." _
 fi

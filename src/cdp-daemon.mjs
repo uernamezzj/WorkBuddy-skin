@@ -3,6 +3,7 @@ import path from 'node:path';
 import net from 'node:net';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -31,11 +32,21 @@ function loadConfigFile() {
 }
 
 function parseArgs(argv) {
-    const args = { mode: 'watch', port: null, skin: null };
+    const args = { mode: 'watch', port: null, skin: null, restart: false };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
-        if (a === '--watch' || a === '--once' || a === '--revert' || a === '--status' || a === '--stop') {
+        if (
+            a === '--watch' ||
+            a === '--once' ||
+            a === '--revert' ||
+            a === '--status' ||
+            a === '--stop' ||
+            a === '--win-install' ||
+            a === '--win-uninstall'
+        ) {
             args.mode = a.slice(2);
+        } else if (a === '--restart') {
+            args.restart = true;
         } else if (a === '--port' && argv[i + 1]) {
             args.port = Number(argv[++i]);
         } else if (a === '--skin' && argv[i + 1]) {
@@ -95,7 +106,9 @@ function findWallpaperFile() {
 }
 
 function computeBundleSignature(skinName) {
-    const skinDir = path.join(ROOT_DIR, 'skins', skinName);
+    const flatDir = path.join(ROOT_DIR, 'skins');
+    const subDir = path.join(ROOT_DIR, 'skins', skinName);
+    const skinDir = fs.existsSync(path.join(flatDir, 'skin.css')) ? flatDir : subDir;
     const cssPath = path.join(skinDir, 'skin.css');
     const jsPath = path.join(skinDir, 'skin.js');
     const wp = findWallpaperFile();
@@ -413,11 +426,11 @@ async function runStatus(port, skinName) {
     );
 }
 
-async function runStop(port) {
+async function runStop(port, { quiet = false } = {}) {
     const controlPort = getControlPort(port);
     const reply = await sendControlCommand(controlPort, 'STOP', 2500);
     if (!reply) {
-        console.log('Daemon is not running.');
+        if (!quiet) console.log('Daemon is not running.');
         return;
     }
     for (let i = 0; i < 20; i++) {
@@ -425,10 +438,17 @@ async function runStop(port) {
         if (!ping) break;
         await new Promise((r) => setTimeout(r, 100));
     }
-    console.log('Daemon stopped.');
+    if (!quiet) console.log('Daemon stopped.');
 }
 
 async function runWatch(port, skinName, pollIntervalMs) {
+    if (process.platform === 'darwin') {
+        try {
+            execFileSync('/bin/launchctl', ['setenv', 'WORKBUDDY_REMOTE_DEBUGGING_PORT', String(port)], {
+                stdio: 'ignore',
+            });
+        } catch {}
+    }
     const controlPort = getControlPort(port);
     let currentBundle = loadSkinBundle(skinName, null);
     const attached = new Map(); // targetId -> { session, docScriptId, bundleHash }
@@ -664,20 +684,143 @@ async function runWatch(port, skinName, pollIntervalMs) {
     pollTimer = setInterval(tick, pollIntervalMs);
 }
 
+function runPowerShellEncoded(script) {
+    const wrapped = `$ProgressPreference = 'SilentlyContinue'\n${script}`;
+    const encoded = Buffer.from(wrapped, 'utf16le').toString('base64');
+    return execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    ).trim();
+}
+
+function setWindowsUserEnv(portValue) {
+    const ps = [
+        portValue !== null
+            ? `[Environment]::SetEnvironmentVariable('WORKBUDDY_REMOTE_DEBUGGING_PORT', '${portValue}', 'User')`
+            : `[Environment]::SetEnvironmentVariable('WORKBUDDY_REMOTE_DEBUGGING_PORT', $null, 'User')`,
+        `Add-Type -Namespace Win32 -Name NativeMethods -MemberDefinition '[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'`,
+        `$r = [UIntPtr]::Zero`,
+        `[Win32.NativeMethods]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 0x0002, 5000, [ref]$r) | Out-Null`,
+    ].join('\n');
+    runPowerShellEncoded(ps);
+}
+
+function findWindowsWorkBuddyExe() {
+    const ps = [
+        `$ErrorActionPreference = 'SilentlyContinue'`,
+        `$p = (Get-Process -Name WorkBuddy | Where-Object { $_.Path -and (Test-Path -LiteralPath $_.Path) } | Select-Object -First 1).Path`,
+        `if ($p) { Write-Output $p; exit 0 }`,
+        `foreach ($rp in @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')) {`,
+        `  foreach ($it in (Get-ItemProperty $rp | Where-Object { $_.DisplayName -like '*WorkBuddy*' })) {`,
+        `    if ($it.InstallLocation) { $e = Join-Path $it.InstallLocation 'WorkBuddy.exe'; if (Test-Path -LiteralPath $e) { Write-Output $e; exit 0 } }`,
+        `    if ($it.DisplayIcon) { $i = ($it.DisplayIcon -split ',')[0].Trim('"'); if ($i -like '*WorkBuddy.exe' -and (Test-Path -LiteralPath $i)) { Write-Output $i; exit 0 } }`,
+        `  }`,
+        `}`,
+        `foreach ($fb in @((Join-Path $env:LOCALAPPDATA 'Programs\\WorkBuddy\\WorkBuddy.exe'), (Join-Path $env:ProgramFiles 'WorkBuddy\\WorkBuddy.exe'), (Join-Path \${env:ProgramFiles(x86)} 'WorkBuddy\\WorkBuddy.exe'))) {`,
+        `  if ($fb -and (Test-Path -LiteralPath $fb)) { Write-Output $fb; exit 0 }`,
+        `}`,
+    ].join('\n');
+    try {
+        return runPowerShellEncoded(ps) || '';
+    } catch {
+        return '';
+    }
+}
+
+async function runWinInstall(port, restart) {
+    if (process.platform !== 'win32') {
+        throw new Error('--win-install is only supported on Windows.');
+    }
+    const daemonScript = path.join(ROOT_DIR, 'src', 'cdp-daemon.mjs');
+    const vbsPath = path.join(LOG_DIR, 'run-hidden.vbs');
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+
+    console.log(`[1/4] 检测到可用 Node 22: "${process.execPath}"`);
+    console.log(`[2/4] 设置用户环境变量 WORKBUDDY_REMOTE_DEBUGGING_PORT=${port} ...`);
+    setWindowsUserEnv(String(port));
+
+    // Write UTF-16LE with BOM so wscript.exe handles non-ASCII paths cleanly on any Windows locale.
+    const q = (s) => s.replace(/"/g, '""');
+    const vbsBody = `CreateObject("WScript.Shell").Run """${q(process.execPath)}"" ""${q(daemonScript)}"" --watch --port ${port}", 0, False\r\n`;
+    fs.writeFileSync(vbsPath, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(vbsBody, 'utf16le')]));
+
+    console.log('[3/4] 注册登录静默自启守护进程（零控制台黑框）...');
+    execFileSync(
+        'reg.exe',
+        [
+            'add',
+            'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run',
+            '/v',
+            'WorkBuddyCDPSkin',
+            '/t',
+            'REG_SZ',
+            '/d',
+            `wscript.exe //B "${vbsPath}"`,
+            '/f',
+        ],
+        { stdio: 'ignore' }
+    );
+
+    console.log('[4/4] 启动后台 CDP 自动换肤守护进程...');
+    await runStop(port, { quiet: true });
+    try {
+        const child = spawn('wscript.exe', ['//B', vbsPath], { detached: true, stdio: 'ignore' });
+        child.unref();
+    } catch {
+        execFileSync('wscript.exe', ['//B', vbsPath], { stdio: 'ignore' });
+    }
+
+    if (restart) {
+        const wbExe = findWindowsWorkBuddyExe();
+        if (wbExe) {
+            console.log('[重启] 正在以 CDP 模式重启 WorkBuddy...');
+            try { execFileSync('taskkill.exe', ['/f', '/im', 'WorkBuddy.exe', '/t'], { stdio: 'ignore' }); } catch {}
+            await new Promise((r) => setTimeout(r, 2000));
+            const child = spawn(wbExe, [], {
+                detached: true,
+                stdio: 'ignore',
+                env: { ...process.env, WORKBUDDY_REMOTE_DEBUGGING_PORT: String(port) },
+            });
+            child.unref();
+        }
+    }
+}
+
+async function runWinUninstall(port) {
+    if (process.platform !== 'win32') {
+        throw new Error('--win-uninstall is only supported on Windows.');
+    }
+    console.log('[1/4] 停止后台 CDP 守护进程...');
+    await runStop(port, { quiet: true });
+
+    console.log('[2/4] 实时还原正在运行窗口的官方原版外观...');
+    await runRevert(port);
+
+    console.log('[3/4] 移除登录自启注册表项...');
+    try {
+        execFileSync(
+            'reg.exe',
+            ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'WorkBuddyCDPSkin', '/f'],
+            { stdio: 'ignore' }
+        );
+    } catch {}
+
+    console.log('[4/4] 清理用户环境变量与本地启动脚本...');
+    setWindowsUserEnv(null);
+    const vbsPath = path.join(LOG_DIR, 'run-hidden.vbs');
+    if (fs.existsSync(vbsPath)) {
+        try { fs.unlinkSync(vbsPath); } catch {}
+    }
+}
+
 function printHelp() {
     console.log(
         [
             'WorkBuddy CDP Skin Injector (Zero-Dependency, Node 22+)',
             '',
             'Usage:',
-            '  node src/cdp-daemon.mjs [--watch | --once | --revert | --status | --stop] [--port <num>] [--skin <name>]',
-            '',
-            'Modes:',
-            '  --watch   Run background auto-inject & hot-reload daemon (default)',
-            '  --once    Inject skin into open WorkBuddy windows once and exit',
-            '  --revert  Remove injected skin from open WorkBuddy windows without restarting',
-            '  --status  Show daemon and CDP injection status as JSON',
-            '  --stop    Gracefully stop the running background daemon',
+            '  node src/cdp-daemon.mjs [--watch | --once | --revert | --status | --stop | --win-install | --win-uninstall] [--port <num>]',
         ].join('\n')
     );
 }
@@ -706,6 +849,12 @@ async function main() {
             break;
         case 'stop':
             await runStop(port);
+            break;
+        case 'win-install':
+            await runWinInstall(port, args.restart);
+            break;
+        case 'win-uninstall':
+            await runWinUninstall(port);
             break;
         case 'watch':
         default:
