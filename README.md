@@ -42,4 +42,12 @@
 
 ---
 
+## 赞赏支持
+
+<p align="left">
+  <img src="./assets/reward.jpg" alt="façade 的赞赏码" width="260" />
+</p>
+
+---
+
 [MIT License](./LICENSE)
