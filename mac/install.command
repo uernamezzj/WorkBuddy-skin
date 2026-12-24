@@ -42,18 +42,20 @@ find_node22() {
         fi
     done
 
-    local wb_root="$HOME/.workbuddy/binaries/node/versions"
-    if [ -d "$wb_root" ]; then
-        while IFS= read -r dir; do
-            [ -n "$dir" ] || continue
-            for sub in "$dir/bin/node" "$dir/node"; do
-                if is_node22 "$sub"; then
-                    printf '%s\n' "$sub"
-                    return 0
-                fi
-            done
-        done < <(ls -1d "$wb_root"/* 2>/dev/null | sort -r)
-    fi
+    for wb_dir in "$HOME/.workbuddy" "$HOME/.workbuddy-ai"; do
+        local wb_root="$wb_dir/binaries/node/versions"
+        if [ -d "$wb_root" ]; then
+            while IFS= read -r dir; do
+                [ -n "$dir" ] || continue
+                for sub in "$dir/bin/node" "$dir/node"; do
+                    if is_node22 "$sub"; then
+                        printf '%s\n' "$sub"
+                        return 0
+                    fi
+                done
+            done < <(ls -1d "$wb_root"/* 2>/dev/null | sort -r)
+        fi
+    done
 
     for pattern in \
         "$HOME/.nvm/versions/node/*/bin/node" \

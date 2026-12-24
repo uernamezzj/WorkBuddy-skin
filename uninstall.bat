@@ -19,10 +19,12 @@ for /f "delims=" %%I in ('where node 2^>nul') do (
 )
 
 if not defined NODE_EXE (
-    for /d %%D in ("%USERPROFILE%\.workbuddy\binaries\node\versions\*") do (
-        if exist "%%~fD\node.exe" (
-            "%%~fD\node.exe" -e "process.exit(parseInt(process.versions.node,10)>=22?0:1)" >nul 2>&1
-            if not errorlevel 1 set "NODE_EXE=%%~fD\node.exe"
+    for %%B in ("%USERPROFILE%\.workbuddy" "%USERPROFILE%\.workbuddy-ai") do (
+        for /d %%D in ("%%~B\binaries\node\versions\*") do (
+            if exist "%%~fD\node.exe" (
+                "%%~fD\node.exe" -e "process.exit(parseInt(process.versions.node,10)>=22?0:1)" >nul 2>&1
+                if not errorlevel 1 set "NODE_EXE=%%~fD\node.exe"
+            )
         )
     )
 )

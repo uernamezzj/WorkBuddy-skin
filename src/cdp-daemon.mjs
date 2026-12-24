@@ -15,6 +15,9 @@ const LOG_DIR =
         : path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'WorkBuddy-CDP-Skin');
 const LOG_FILE = path.join(LOG_DIR, 'daemon.log');
 
+const DEFAULT_PORT = 9342;
+const POLL_INTERVAL_MS = 2000;
+
 const WALLPAPER_EXTS = [
     ['.webp', 'image/webp'],
     ['.png', 'image/png'],
@@ -22,24 +25,13 @@ const WALLPAPER_EXTS = [
     ['.jpeg', 'image/jpeg'],
 ];
 
-function loadConfigFile() {
-    const cfgPath = path.join(ROOT_DIR, 'config.json');
-    try {
-        return JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-    } catch {
-        return {};
-    }
-}
-
 function parseArgs(argv) {
-    const args = { mode: 'watch', port: null, skin: null, restart: false };
+    const args = { mode: 'watch', port: null, ports: null, restart: false };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (
             a === '--watch' ||
-            a === '--once' ||
             a === '--revert' ||
-            a === '--status' ||
             a === '--stop' ||
             a === '--win-install' ||
             a === '--win-uninstall'
@@ -49,8 +41,8 @@ function parseArgs(argv) {
             args.restart = true;
         } else if (a === '--port' && argv[i + 1]) {
             args.port = Number(argv[++i]);
-        } else if (a === '--skin' && argv[i + 1]) {
-            args.skin = argv[++i];
+        } else if (a === '--ports' && argv[i + 1]) {
+            args.ports = String(argv[++i]);
         } else if (a === '--help' || a === '-h') {
             args.mode = 'help';
         }
@@ -58,15 +50,35 @@ function parseArgs(argv) {
     return args;
 }
 
-function resolvePort(argPort, fileCfg) {
+function clampPort(num) {
+    return Math.max(1024, Math.min(65535, Math.trunc(num)));
+}
+
+function resolvePort(argPort) {
     const raw =
         (Number.isInteger(argPort) && argPort > 0 && argPort) ||
         (/^\d+$/.test((process.env.WORKBUDDY_REMOTE_DEBUGGING_PORT || '').trim())
             ? Number(process.env.WORKBUDDY_REMOTE_DEBUGGING_PORT.trim())
             : 0) ||
-        (Number.isInteger(fileCfg.port) && fileCfg.port > 0 && fileCfg.port) ||
-        9342;
-    return Math.max(1024, Math.min(65535, raw));
+        DEFAULT_PORT;
+    return clampPort(raw);
+}
+
+function resolvePorts(args) {
+    if (args.ports) {
+        const parsed = [...new Set(
+            args.ports
+                .split(',')
+                .map((s) => Number(s.trim()))
+                .filter((n) => Number.isInteger(n) && n >= 1024 && n <= 65535)
+        )];
+        if (parsed.length > 0) return parsed;
+    }
+    const primary = resolvePort(args.port);
+    if (Number.isInteger(args.port) && args.port > 0 && primary !== DEFAULT_PORT) {
+        return [primary];
+    }
+    return primary + 1 <= 65535 ? [primary, primary + 1] : [primary];
 }
 
 function getControlPort(cdpPort) {
@@ -105,9 +117,9 @@ function findWallpaperFile() {
     return null;
 }
 
-function computeBundleSignature(skinName) {
+function computeBundleSignature() {
     const flatDir = path.join(ROOT_DIR, 'skins');
-    const subDir = path.join(ROOT_DIR, 'skins', skinName);
+    const subDir = path.join(ROOT_DIR, 'skins', 'default');
     const skinDir = fs.existsSync(path.join(flatDir, 'skin.css')) ? flatDir : subDir;
     const cssPath = path.join(skinDir, 'skin.css');
     const jsPath = path.join(skinDir, 'skin.js');
@@ -125,14 +137,14 @@ function computeBundleSignature(skinName) {
     return { sig: stats.join('|'), cssPath, jsPath, wp };
 }
 
-function loadSkinBundle(skinName, cachedBundle) {
-    const { sig, cssPath, jsPath, wp } = computeBundleSignature(skinName);
+function loadSkinBundle(cachedBundle) {
+    const { sig, cssPath, jsPath, wp } = computeBundleSignature();
     if (cachedBundle && cachedBundle.sig === sig) {
         return cachedBundle;
     }
 
     if (!fs.existsSync(cssPath) || !fs.existsSync(jsPath)) {
-        throw new Error(`Skin files missing in skins/${skinName}`);
+        throw new Error(`Skin files missing in ${path.dirname(cssPath)}`);
     }
 
     const css = fs.readFileSync(cssPath, 'utf8');
@@ -314,120 +326,44 @@ function sendControlCommand(controlPort, cmd, timeoutMs = 1500) {
     });
 }
 
-async function runOnce(port, skinName) {
-    const bundle = loadSkinBundle(skinName, null);
-    const list = await fetchCdpTargets(port);
-    if (!list) {
-        console.error(`CDP port ${port} is not reachable. Start WorkBuddy with WORKBUDDY_REMOTE_DEBUGGING_PORT=${port}.`);
-        process.exit(1);
-    }
-    const targets = list.filter(isWorkBuddyPageTarget);
-    if (targets.length === 0) {
-        console.error(`No matching WorkBuddy page targets found on port ${port}.`);
-        process.exit(1);
-    }
-
-    let injected = 0;
-    for (const t of targets) {
-        const session = new CdpSession(t.webSocketDebuggerUrl);
-        try {
-            await session.connect();
-            const res = await session.send('Runtime.evaluate', {
-                expression: bundle.script,
-                returnByValue: true,
-            });
-            if (res?.exceptionDetails) {
-                console.error(`Target ${t.id} exception:`, JSON.stringify(res.exceptionDetails));
-            } else {
-                injected++;
-                console.log(`Injected target ${t.id} (${res?.result?.value || 'ok'})`);
-            }
-        } finally {
-            session.close();
-        }
-    }
-    if (injected === 0) process.exit(1);
-}
-
-async function runRevert(port) {
-    const list = await fetchCdpTargets(port);
-    if (!list) {
-        console.log(`CDP port ${port} not active; nothing to revert cleanly.`);
+async function runRevert(portOrPorts, { quiet = false } = {}) {
+    const ports = Array.isArray(portOrPorts) ? portOrPorts : [portOrPorts];
+    const snapshots = await Promise.all(
+        ports.map(async (p) => ({ port: p, list: await fetchCdpTargets(p) }))
+    );
+    const activeSnapshots = snapshots.filter((s) => Array.isArray(s.list));
+    if (activeSnapshots.length === 0) {
+        if (!quiet) console.log(`CDP port(s) ${ports.join(', ')} not active; nothing to revert cleanly.`);
         return;
     }
-    const targets = list.filter(isWorkBuddyPageTarget);
+    let totalTargets = 0;
     let reverted = 0;
-    for (const t of targets) {
-        const session = new CdpSession(t.webSocketDebuggerUrl);
-        try {
-            await session.connect();
-            const res = await session.send('Runtime.evaluate', {
-                expression: 'typeof window.__wbSkinRemove === "function" ? window.__wbSkinRemove() : "not-mounted"',
-                returnByValue: true,
-            });
-            reverted++;
-            console.log(`Reverted target ${t.id}: ${res?.result?.value || 'ok'}`);
-        } catch (err) {
-            console.warn(`Failed reverting target ${t.id}: ${err.message}`);
-        } finally {
-            session.close();
-        }
-    }
-    console.log(`Revert finished across ${reverted}/${targets.length} target(s).`);
-}
-
-async function runStatus(port, skinName) {
-    const controlPort = getControlPort(port);
-    const ctrl = await sendControlCommand(controlPort, 'STATUS');
-    let daemonInfo = null;
-    if (ctrl) {
-        try { daemonInfo = JSON.parse(ctrl); } catch {}
-    }
-
-    const targets = await fetchCdpTargets(port);
-    const pages = targets ? targets.filter(isWorkBuddyPageTarget) : [];
-
-    let mountedCount = 0;
-    for (const t of pages) {
-        const session = new CdpSession(t.webSocketDebuggerUrl);
-        try {
-            await session.connect(1500);
-            const r = await session.send(
-                'Runtime.evaluate',
-                {
-                    expression: 'Boolean(window.__WB_CDP_SKIN_READY__ && document.getElementById("wb-skin-style"))',
+    for (const { port: p, list } of activeSnapshots) {
+        const targets = list.filter(isWorkBuddyPageTarget);
+        totalTargets += targets.length;
+        for (const t of targets) {
+            const session = new CdpSession(t.webSocketDebuggerUrl);
+            try {
+                await session.connect();
+                const res = await session.send('Runtime.evaluate', {
+                    expression: 'typeof window.__wbSkinRemove === "function" ? window.__wbSkinRemove() : "not-mounted"',
                     returnByValue: true,
-                },
-                1500
-            );
-            if (r?.result?.value === true) mountedCount++;
-        } catch {} finally {
-            session.close();
+                });
+                reverted++;
+                if (!quiet) console.log(`Reverted target ${p}:${t.id}: ${res?.result?.value || 'ok'}`);
+            } catch (err) {
+                if (!quiet) console.warn(`Failed reverting target ${p}:${t.id}: ${err.message}`);
+            } finally {
+                session.close();
+            }
         }
     }
-
-    const bundle = loadSkinBundle(skinName, null);
-    console.log(
-        JSON.stringify(
-            {
-                port,
-                controlPort,
-                skin: skinName,
-                bundleHash: bundle.hash,
-                daemonRunning: Boolean(daemonInfo),
-                daemonPid: daemonInfo?.pid || null,
-                cdpReachable: targets !== null,
-                pageTargets: pages.length,
-                mountedTargets: mountedCount,
-            },
-            null,
-            2
-        )
-    );
+    if (!quiet) console.log(`Revert finished across ${reverted}/${totalTargets} target(s).`);
 }
 
-async function runStop(port, { quiet = false } = {}) {
-    const controlPort = getControlPort(port);
+async function runStop(portOrPorts, { quiet = false } = {}) {
+    const primaryPort = Array.isArray(portOrPorts) ? portOrPorts[0] : portOrPorts;
+    const controlPort = getControlPort(primaryPort);
     const reply = await sendControlCommand(controlPort, 'STOP', 2500);
     if (!reply) {
         if (!quiet) console.log('Daemon is not running.');
@@ -441,17 +377,19 @@ async function runStop(port, { quiet = false } = {}) {
     if (!quiet) console.log('Daemon stopped.');
 }
 
-async function runWatch(port, skinName, pollIntervalMs) {
+async function runWatch(portOrPorts, pollIntervalMs) {
+    const ports = Array.isArray(portOrPorts) ? portOrPorts : [portOrPorts];
+    const primaryPort = ports[0];
     if (process.platform === 'darwin') {
         try {
-            execFileSync('/bin/launchctl', ['setenv', 'WORKBUDDY_REMOTE_DEBUGGING_PORT', String(port)], {
+            execFileSync('/bin/launchctl', ['setenv', 'WORKBUDDY_REMOTE_DEBUGGING_PORT', String(primaryPort)], {
                 stdio: 'ignore',
             });
         } catch {}
     }
-    const controlPort = getControlPort(port);
-    let currentBundle = loadSkinBundle(skinName, null);
-    const attached = new Map(); // targetId -> { session, docScriptId, bundleHash }
+    const controlPort = getControlPort(primaryPort);
+    let currentBundle = loadSkinBundle(null);
+    const attached = new Map(); // "${port}:${targetId}" -> { port, session, docScriptId, bundleHash }
     let shuttingDown = false;
     let pollTimer = null;
 
@@ -462,17 +400,7 @@ async function runWatch(port, skinName, pollIntervalMs) {
             if (!buf.includes('\n')) return;
             const cmd = buf.trim().toUpperCase();
             if (cmd === 'PING') {
-                sock.end(`PONG ${process.pid} ${port} ${attached.size}\n`);
-            } else if (cmd === 'STATUS') {
-                sock.end(
-                    JSON.stringify({
-                        pid: process.pid,
-                        port,
-                        skin: skinName,
-                        bundleHash: currentBundle.hash,
-                        attachedCount: attached.size,
-                    }) + '\n'
-                );
+                sock.end(`PONG ${process.pid} ${ports.join(',')} ${attached.size}\n`);
             } else if (cmd === 'STOP') {
                 sock.end('BYE\n');
                 await shutdown();
@@ -497,24 +425,24 @@ async function runWatch(port, skinName, pollIntervalMs) {
         server.listen(controlPort, '127.0.0.1', resolve);
     });
 
-    logInfo(`Daemon started: cdpPort=${port}, controlPort=${controlPort}, skin=${skinName}, hash=${currentBundle.hash}`);
+    logInfo(`Daemon started: cdpPorts=${ports.join(',')}, controlPort=${controlPort}, hash=${currentBundle.hash}`);
 
-    async function attachTarget(t) {
+    async function attachTarget(key, portNum, t) {
         const session = new CdpSession(t.webSocketDebuggerUrl);
         try {
             await session.connect(4000);
         } catch (err) {
-            logWarn(`Failed connecting target ${t.id}: ${err.message}`);
+            logWarn(`Failed connecting target ${key}: ${err.message}`);
             return;
         }
 
-        const entry = { session, docScriptId: null, bundleHash: currentBundle.hash, busy: false };
-        attached.set(t.id, entry);
+        const entry = { port: portNum, session, docScriptId: null, bundleHash: currentBundle.hash, busy: false };
+        attached.set(key, entry);
 
         session.on('__close', () => {
-            if (attached.get(t.id) === entry) {
-                attached.delete(t.id);
-                logInfo(`Target detached: ${t.id}`);
+            if (attached.get(key) === entry) {
+                attached.delete(key);
+                logInfo(`Target detached: ${key}`);
             }
         });
 
@@ -530,14 +458,14 @@ async function runWatch(port, skinName, pollIntervalMs) {
                 returnByValue: true,
             });
             if (evalRes?.exceptionDetails) {
-                logWarn(`Eval exception on ${t.id}: ${JSON.stringify(evalRes.exceptionDetails)}`);
+                logWarn(`Eval exception on ${key}: ${JSON.stringify(evalRes.exceptionDetails)}`);
             } else {
-                logInfo(`Injected target ${t.id} (${evalRes?.result?.value || 'ok'})`);
+                logInfo(`Injected target ${key} (${evalRes?.result?.value || 'ok'})`);
             }
 
             session.on('Page.loadEventFired', () => {
                 setTimeout(async () => {
-                    if (shuttingDown || attached.get(t.id) !== entry) return;
+                    if (shuttingDown || attached.get(key) !== entry) return;
                     try {
                         const chk = await session.send('Runtime.evaluate', {
                             expression: 'Boolean(window.__WB_CDP_SKIN_READY__ && document.getElementById("wb-skin-style"))',
@@ -548,19 +476,19 @@ async function runWatch(port, skinName, pollIntervalMs) {
                                 expression: currentBundle.script,
                                 returnByValue: true,
                             });
-                            logInfo(`Re-injected after loadEventFired on ${t.id}`);
+                            logInfo(`Re-injected after loadEventFired on ${key}`);
                         }
                     } catch {}
                 }, 200);
             });
         } catch (err) {
-            logWarn(`Attach setup error on ${t.id}: ${err.message}`);
+            logWarn(`Attach setup error on ${key}: ${err.message}`);
             session.close();
-            attached.delete(t.id);
+            attached.delete(key);
         }
     }
 
-    async function hotReloadTarget(targetId, entry) {
+    async function hotReloadTarget(key, entry) {
         try {
             if (entry.docScriptId) {
                 await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', {
@@ -577,11 +505,11 @@ async function runWatch(port, skinName, pollIntervalMs) {
                 expression: currentBundle.script,
                 returnByValue: true,
             });
-            logInfo(`Hot-reloaded ${targetId} -> hash=${currentBundle.hash} (${evalRes?.result?.value || 'ok'})`);
+            logInfo(`Hot-reloaded ${key} -> hash=${currentBundle.hash} (${evalRes?.result?.value || 'ok'})`);
         } catch (err) {
-            logWarn(`Hot-reload failed on ${targetId}: ${err.message}`);
+            logWarn(`Hot-reload failed on ${key}: ${err.message}`);
             entry.session.close();
-            attached.delete(targetId);
+            attached.delete(key);
         }
     }
 
@@ -591,7 +519,7 @@ async function runWatch(port, skinName, pollIntervalMs) {
         ticking = true;
         try {
             try {
-                const nextBundle = loadSkinBundle(skinName, currentBundle);
+                const nextBundle = loadSkinBundle(currentBundle);
                 if (nextBundle.hash !== currentBundle.hash) {
                     logInfo(`Skin bundle updated: ${currentBundle.hash} -> ${nextBundle.hash}`);
                 }
@@ -600,34 +528,50 @@ async function runWatch(port, skinName, pollIntervalMs) {
                 logWarn(`Bundle load error: ${err.message}`);
             }
 
-            const list = await fetchCdpTargets(port);
-            if (!list) {
-                if (attached.size > 0) {
-                    for (const [, entry] of attached) entry.session.close();
-                    attached.clear();
-                    logInfo(`CDP port ${port} offline; waiting for WorkBuddy.`);
+            const snapshots = await Promise.all(
+                ports.map(async (p) => ({ port: p, list: await fetchCdpTargets(p) }))
+            );
+            const activeKeys = new Set();
+            const activeTargets = [];
+
+            for (const { port: p, list } of snapshots) {
+                if (!list) {
+                    let hadPortTargets = false;
+                    for (const [k, entry] of attached) {
+                        if (entry.port === p) {
+                            entry.session.close();
+                            attached.delete(k);
+                            hadPortTargets = true;
+                        }
+                    }
+                    if (hadPortTargets) {
+                        logInfo(`CDP port ${p} offline; waiting for WorkBuddy.`);
+                    }
+                    continue;
                 }
-                return;
+                for (const t of list) {
+                    if (!isWorkBuddyPageTarget(t)) continue;
+                    const key = `${p}:${t.id}`;
+                    activeKeys.add(key);
+                    activeTargets.push({ key, port: p, target: t });
+                }
             }
 
-            const pages = list.filter(isWorkBuddyPageTarget);
-            const activeIds = new Set(pages.map((p) => p.id));
-
-            for (const [id, entry] of attached) {
-                if (!activeIds.has(id)) {
+            for (const [key, entry] of attached) {
+                if (!activeKeys.has(key)) {
                     entry.session.close();
-                    attached.delete(id);
+                    attached.delete(key);
                 }
             }
 
-            for (const t of pages) {
-                const entry = attached.get(t.id);
+            for (const { key, port: p, target: t } of activeTargets) {
+                const entry = attached.get(key);
                 if (!entry) {
-                    await attachTarget(t);
+                    await attachTarget(key, p, t);
                     continue;
                 }
                 if (entry.bundleHash !== currentBundle.hash) {
-                    await hotReloadTarget(t.id, entry);
+                    await hotReloadTarget(key, entry);
                     continue;
                 }
                 // Lightweight self-heal check in case page cleared injected style without reloading
@@ -645,11 +589,11 @@ async function runWatch(port, skinName, pollIntervalMs) {
                             expression: currentBundle.script,
                             returnByValue: true,
                         });
-                        logInfo(`Self-healed skin on ${t.id}`);
+                        logInfo(`Self-healed skin on ${key}`);
                     }
                 } catch {
                     entry.session.close();
-                    attached.delete(t.id);
+                    attached.delete(key);
                 }
             }
         } finally {
@@ -706,43 +650,95 @@ function setWindowsUserEnv(portValue) {
     runPowerShellEncoded(ps);
 }
 
-function findWindowsWorkBuddyExe() {
+function findWindowsWorkBuddyApps() {
     const ps = [
         `$ErrorActionPreference = 'SilentlyContinue'`,
-        `$p = (Get-Process -Name WorkBuddy | Where-Object { $_.Path -and (Test-Path -LiteralPath $_.Path) } | Select-Object -First 1).Path`,
-        `if ($p) { Write-Output $p; exit 0 }`,
-        `foreach ($rp in @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')) {`,
-        `  foreach ($it in (Get-ItemProperty $rp | Where-Object { $_.DisplayName -like '*WorkBuddy*' })) {`,
-        `    if ($it.InstallLocation) { $e = Join-Path $it.InstallLocation 'WorkBuddy.exe'; if (Test-Path -LiteralPath $e) { Write-Output $e; exit 0 } }`,
-        `    if ($it.DisplayIcon) { $i = ($it.DisplayIcon -split ',')[0].Trim('"'); if ($i -like '*WorkBuddy.exe' -and (Test-Path -LiteralPath $i)) { Write-Output $i; exit 0 } }`,
+        `function Resolve-RootLauncher([string]$exePath) {`,
+        `  if (-not $exePath -or -not (Test-Path -LiteralPath $exePath)) { return $null }`,
+        `  $leaf = Split-Path -Leaf $exePath`,
+        `  if ($leaf -match '^(WorkBuddy|WorkBuddyAI)-app\\.exe$') {`,
+        `    $rootExeName = $Matches[1] + '.exe'`,
+        `    $verDir = Split-Path -Parent $exePath`,
+        `    $versionsDir = Split-Path -Parent $verDir`,
+        `    if ((Split-Path -Leaf $versionsDir) -eq 'versions') {`,
+        `      $appRoot = Split-Path -Parent $versionsDir`,
+        `      $candidate = Join-Path $appRoot $rootExeName`,
+        `      if (Test-Path -LiteralPath $candidate) { return $candidate }`,
+        `    }`,
+        `  }`,
+        `  return $exePath`,
+        `}`,
+        `$byKind = @{}`,
+        `$addApp = { param([string]$exe, [bool]$isRunning)`,
+        `  $resolved = Resolve-RootLauncher $exe`,
+        `  if (-not $resolved) { return }`,
+        `  $leaf = Split-Path -Leaf $resolved`,
+        `  $kind = if ($leaf -like 'WorkBuddyAI*' -or $resolved -match '\\\\WorkBuddyAI\\\\') { 'ai' } else { 'cn' }`,
+        `  if (-not $byKind.ContainsKey($kind)) {`,
+        `    $byKind[$kind] = [ordered]@{ kind = $kind; exe = $resolved; running = $isRunning }`,
+        `  } elseif ($isRunning) {`,
+        `    $byKind[$kind].running = $true`,
         `  }`,
         `}`,
-        `foreach ($fb in @((Join-Path $env:LOCALAPPDATA 'Programs\\WorkBuddy\\WorkBuddy.exe'), (Join-Path $env:ProgramFiles 'WorkBuddy\\WorkBuddy.exe'), (Join-Path \${env:ProgramFiles(x86)} 'WorkBuddy\\WorkBuddy.exe'))) {`,
-        `  if ($fb -and (Test-Path -LiteralPath $fb)) { Write-Output $fb; exit 0 }`,
+        `foreach ($proc in (Get-Process -Name WorkBuddy,WorkBuddy-app,WorkBuddyAI,WorkBuddyAI-app -ErrorAction SilentlyContinue)) {`,
+        `  if ($proc.Path) { & $addApp $proc.Path $true }`,
         `}`,
+        `foreach ($rp in @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')) {`,
+        `  foreach ($it in (Get-ItemProperty $rp -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*WorkBuddy*' })) {`,
+        `    if ($it.InstallLocation) {`,
+        `      foreach ($nm in @('WorkBuddy.exe','WorkBuddyAI.exe','WorkBuddy-app.exe','WorkBuddyAI-app.exe')) {`,
+        `        $e = Join-Path $it.InstallLocation $nm`,
+        `        if (Test-Path -LiteralPath $e) { & $addApp $e $false }`,
+        `      }`,
+        `    }`,
+        `    if ($it.DisplayIcon) {`,
+        `      $i = ($it.DisplayIcon -split ',')[0].Trim('"')`,
+        `      if ($i -match 'WorkBuddy(AI)?(-app)?\\.exe$' -and (Test-Path -LiteralPath $i)) { & $addApp $i $false }`,
+        `    }`,
+        `  }`,
+        `}`,
+        `foreach ($fb in @(`,
+        `  (Join-Path $env:LOCALAPPDATA 'Programs\\WorkBuddy\\WorkBuddy.exe'),`,
+        `  (Join-Path $env:ProgramFiles 'WorkBuddy\\WorkBuddy.exe'),`,
+        `  (Join-Path \${env:ProgramFiles(x86)} 'WorkBuddy\\WorkBuddy.exe'),`,
+        `  (Join-Path $env:LOCALAPPDATA 'Programs\\WorkBuddyAI\\WorkBuddyAI.exe'),`,
+        `  (Join-Path $env:ProgramFiles 'WorkBuddyAI\\WorkBuddyAI.exe'),`,
+        `  (Join-Path \${env:ProgramFiles(x86)} 'WorkBuddyAI\\WorkBuddyAI.exe')`,
+        `)) {`,
+        `  if ($fb -and (Test-Path -LiteralPath $fb)) { & $addApp $fb $false }`,
+        `}`,
+        `$out = @()`,
+        `foreach ($k in @('cn','ai')) { if ($byKind.ContainsKey($k)) { $out += [pscustomobject]$byKind[$k] } }`,
+        `if ($out.Count -gt 0) { ConvertTo-Json -InputObject @($out) -Compress }`,
+        `exit 0`,
     ].join('\n');
     try {
-        return runPowerShellEncoded(ps) || '';
+        const raw = runPowerShellEncoded(ps);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [parsed];
     } catch {
-        return '';
+        return [];
     }
 }
 
-async function runWinInstall(port, restart) {
+async function runWinInstall(portOrPorts, restart) {
     if (process.platform !== 'win32') {
         throw new Error('--win-install is only supported on Windows.');
     }
+    const ports = Array.isArray(portOrPorts) ? portOrPorts : [portOrPorts];
+    const primaryPort = ports[0];
     const daemonScript = path.join(ROOT_DIR, 'src', 'cdp-daemon.mjs');
     const vbsPath = path.join(LOG_DIR, 'run-hidden.vbs');
     fs.mkdirSync(LOG_DIR, { recursive: true });
 
     console.log(`[1/4] 检测到可用 Node 22: "${process.execPath}"`);
-    console.log(`[2/4] 设置用户环境变量 WORKBUDDY_REMOTE_DEBUGGING_PORT=${port} ...`);
-    setWindowsUserEnv(String(port));
+    console.log(`[2/4] 设置用户环境变量 WORKBUDDY_REMOTE_DEBUGGING_PORT=${primaryPort} ...`);
+    setWindowsUserEnv(String(primaryPort));
 
     // Write UTF-16LE with BOM so wscript.exe handles non-ASCII paths cleanly on any Windows locale.
     const q = (s) => s.replace(/"/g, '""');
-    const vbsBody = `CreateObject("WScript.Shell").Run """${q(process.execPath)}"" ""${q(daemonScript)}"" --watch --port ${port}", 0, False\r\n`;
+    const vbsBody = `CreateObject("WScript.Shell").Run """${q(process.execPath)}"" ""${q(daemonScript)}"" --watch --ports ${ports.join(',')}", 0, False\r\n`;
     fs.writeFileSync(vbsPath, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(vbsBody, 'utf16le')]));
 
     console.log('[3/4] 注册登录静默自启守护进程（零控制台黑框）...');
@@ -762,8 +758,8 @@ async function runWinInstall(port, restart) {
         { stdio: 'ignore' }
     );
 
-    console.log('[4/4] 启动后台 CDP 自动换肤守护进程...');
-    await runStop(port, { quiet: true });
+    console.log(`[4/4] 启动后台 CDP 自动换肤守护进程（监听端口 ${ports.join(', ')}）...`);
+    await runStop(ports, { quiet: true });
     try {
         const child = spawn('wscript.exe', ['//B', vbsPath], { detached: true, stdio: 'ignore' });
         child.unref();
@@ -772,30 +768,54 @@ async function runWinInstall(port, restart) {
     }
 
     if (restart) {
-        const wbExe = findWindowsWorkBuddyExe();
-        if (wbExe) {
+        const apps = findWindowsWorkBuddyApps();
+        const runningApps = apps.filter((a) => a.running);
+        const targets = runningApps.length > 0 ? runningApps : apps.slice(0, 1);
+        if (targets.length > 0) {
             console.log('[重启] 正在以 CDP 模式重启 WorkBuddy...');
-            try { execFileSync('taskkill.exe', ['/f', '/im', 'WorkBuddy.exe', '/t'], { stdio: 'ignore' }); } catch {}
+            const killImages = new Set();
+            for (const app of targets) {
+                if (app.kind === 'ai') {
+                    killImages.add('WorkBuddyAI.exe');
+                    killImages.add('WorkBuddyAI-app.exe');
+                } else {
+                    killImages.add('WorkBuddy.exe');
+                    killImages.add('WorkBuddy-app.exe');
+                }
+            }
+            for (const img of killImages) {
+                try { execFileSync('taskkill.exe', ['/f', '/im', img, '/t'], { stdio: 'ignore' }); } catch {}
+            }
             await new Promise((r) => setTimeout(r, 2000));
-            const child = spawn(wbExe, [], {
-                detached: true,
-                stdio: 'ignore',
-                env: { ...process.env, WORKBUDDY_REMOTE_DEBUGGING_PORT: String(port) },
-            });
-            child.unref();
+            for (let idx = 0; idx < targets.length; idx++) {
+                const app = targets[idx];
+                const appPort = ports[idx] ?? primaryPort;
+                const label = app.kind === 'ai' ? 'WorkBuddyAI' : 'WorkBuddy';
+                console.log(`[重启] 启动 ${label}（CDP 端口 ${appPort}）...`);
+                const child = spawn(app.exe, [], {
+                    detached: true,
+                    stdio: 'ignore',
+                    env: { ...process.env, WORKBUDDY_REMOTE_DEBUGGING_PORT: String(appPort) },
+                });
+                child.unref();
+                if (idx + 1 < targets.length) {
+                    await new Promise((r) => setTimeout(r, 1200));
+                }
+            }
         }
     }
 }
 
-async function runWinUninstall(port) {
+async function runWinUninstall(portOrPorts) {
     if (process.platform !== 'win32') {
         throw new Error('--win-uninstall is only supported on Windows.');
     }
+    const ports = Array.isArray(portOrPorts) ? portOrPorts : [portOrPorts];
     console.log('[1/4] 停止后台 CDP 守护进程...');
-    await runStop(port, { quiet: true });
+    await runStop(ports, { quiet: true });
 
     console.log('[2/4] 实时还原正在运行窗口的官方原版外观...');
-    await runRevert(port);
+    await runRevert(ports, { quiet: true });
 
     console.log('[3/4] 移除登录自启注册表项...');
     try {
@@ -820,45 +840,36 @@ function printHelp() {
             'WorkBuddy CDP Skin Injector (Zero-Dependency, Node 22+)',
             '',
             'Usage:',
-            '  node src/cdp-daemon.mjs [--watch | --once | --revert | --status | --stop | --win-install | --win-uninstall] [--port <num>]',
+            '  node src/cdp-daemon.mjs [--watch | --revert | --stop | --win-install | --win-uninstall] [--port <num> | --ports <p1,p2>]',
         ].join('\n')
     );
 }
 
 async function main() {
-    const fileCfg = loadConfigFile();
     const args = parseArgs(process.argv.slice(2));
     if (args.mode === 'help') {
         printHelp();
         return;
     }
 
-    const port = resolvePort(args.port, fileCfg);
-    const skinName = args.skin || fileCfg.skin || 'default';
-    const pollIntervalMs = Math.max(500, Number(fileCfg.pollIntervalMs) || 2000);
+    const ports = resolvePorts(args);
 
     switch (args.mode) {
-        case 'once':
-            await runOnce(port, skinName);
-            break;
         case 'revert':
-            await runRevert(port);
-            break;
-        case 'status':
-            await runStatus(port, skinName);
+            await runRevert(ports);
             break;
         case 'stop':
-            await runStop(port);
+            await runStop(ports);
             break;
         case 'win-install':
-            await runWinInstall(port, args.restart);
+            await runWinInstall(ports, args.restart);
             break;
         case 'win-uninstall':
-            await runWinUninstall(port);
+            await runWinUninstall(ports);
             break;
         case 'watch':
         default:
-            await runWatch(port, skinName, pollIntervalMs);
+            await runWatch(ports, POLL_INTERVAL_MS);
             break;
     }
 }
